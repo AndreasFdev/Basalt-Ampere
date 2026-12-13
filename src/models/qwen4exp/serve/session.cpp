@@ -26,6 +26,7 @@ void sort_small(int* v, int n, Less less) {
 
 void Session::reset() {
     cum_ = basalt::core::DraftCumAdapt(e_.draft_table());
+    if (solo_now()) e_.solo_cum_ = basalt::core::DraftCumAdapt(e_.draft_table());
     acc_ = 0.6;
     since_draft_ = 0;
     n_dr_ = 0;
@@ -481,7 +482,7 @@ int Session::own_window(const float* chance, int n) const {
     // DMTP has already paid for both T1 and the parallel block. Keep more of that block when the extra verification
     // rows cost less than another round. The 0.7 on every block drafter is the factor a sweep of 0.5-1.4 on a RTX 5090
     // put at the best conversation and prose rates (+2% and +3.5%) with structured output level.
-    constexpr float kBlockKeep = 0.7f;
+    constexpr float kBlockKeep = (BASALT_CUDA_CC >= 90) ? 0.7f : 1.0f;
     const float threshold = (e_.dm_on ? 0.65f : 1.0f) * ((e_.df_on || e_.dm_on) ? kBlockKeep : 1.0f) * cum.th();
     while (T < cap && T - 1 < n && basalt::core::draft_keep(cum.table, chance, T - 1, threshold)) ++T;
     return T;
