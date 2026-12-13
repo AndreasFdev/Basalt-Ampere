@@ -1100,8 +1100,9 @@ __device__ void dm_experts(DmShared& sm, const block_q8_1* __restrict__ xq, cons
     X(22, 7) X(18, 7) X(21, 7) \
     X(40, 40) X(12, 7) X(12, 8) X(12, 12) X(13, 8) X(14, 8) X(8, 8) X(21, 8) X(23, 8) X(23, 12) \
     X(12, 14) X(13, 14) X(14, 14) X(12, 13) X(23, 13)   // IQ3_S / IQ4_XS gate/up, Q8_0 down; Q4_K / Q5_K / Q6_K gate/up, Q6_K down; Q4_K, IQ4_XS gate/up, Q5_K down
-// the mixed gate/up layers (GU_MIX) as (gate, up, down)
-#define DM_MIX(X) X(22, 16, 42)
+// the mixed gate/up layers (GU_MIX) as (gate, up) for gate/up dispatch and (gate, up, down) for supported triples
+#define DM_MIX_GU_FMTS(X) X(22, 16) X(13, 12) X(12, 13)
+#define DM_MIX(X) X(22, 16, 42) X(13, 12, 12) X(12, 13, 12) X(13, 12, 13) X(12, 13, 13)
 
 // Whether the layer's formats are a combination the kernels are built for (DM_PAIRS, DM_MIX).
 __device__ __forceinline__ bool dm_formats_built(const NativeExpertLayout& L) {
@@ -1133,9 +1134,9 @@ __device__ void dm_experts_any(DmShared& sm, const block_q8_1* xq, const NativeE
     DmGuItems gu{};
     if (L.up_type != L.gu_type) {
         switch (L.gu_type * 100 + L.up_type) {
-#define DM_MIX_GU(TG, TU, TD) \
+#define DM_MIX_GU(TG, TU) \
             case TG * 100 + TU: gu = dm_experts_gu<TG, Q2, TU>(sm, xq, L, gate, up, done, b, nb, gu2); break;
-            DM_MIX(DM_MIX_GU)
+            DM_MIX_GU_FMTS(DM_MIX_GU)
 #undef DM_MIX_GU
             default: break;
         }
