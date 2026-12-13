@@ -147,6 +147,7 @@ __device__ __forceinline__ void cp_wait() {
     asm volatile("cp.async.wait_group %0;\n" :: "n"(N) : "memory");
 }
 
+#if BASALT_CUDA_CC >= 100
 // c += A (16 heads x 64 dims, E2M1 + UE8M0 scale per 32) * B (64 dims x 8 keys, same format).
 // sfa / sfb carry the step's two UE8M0 scale bytes in bits [15:0].
 __device__ __forceinline__ void mma16864_mxfp4(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1,
@@ -476,6 +477,7 @@ __global__ void __launch_bounds__(kL2Threads, 6) idx_score_l2_tc_kernel(
     }
     cp_wait<0>();
 }
+#endif  // BASALT_CUDA_CC >= 100
 
 // Best score per block, plus 1e30 on the block holding the newest visible row.
 __global__ void block_max_kernel(const float* __restrict__ scores, const int32_t* __restrict__ pos, int n_comp,
