@@ -1072,7 +1072,8 @@ def convert(a) -> None:
     try:
         print("reading the source GGUFs ...", flush=True)
         model = S.SourceModel(paths, frozenset(arch.own_sections) if base is not None else frozenset(),
-                              size_of=lambda name, t: arch.own_section_bytes(name, t))
+                              size_of=lambda name, t: arch.own_section_bytes(name, t),
+                              ignore_meta=getattr(a, "ignore_meta", None) or ())
         arch.split_source(model, {k: v for g in model.files for k, v in g.metadata.items()})
         kv, tensors = source_tensors(model, arch.own_sections)
         own = {n: model.where[n][1] for n in arch.own_sections if n in model.where}
@@ -1954,6 +1955,8 @@ def main():
     ap.add_argument("--name")
     ap.add_argument("--compat-bf16", action="store_true",
                     help="convert small projections stored in another form to BF16 (rounds)")
+    ap.add_argument("--ignore-meta", action="append", default=[], metavar="PREFIX",
+                    help="ignore GGUF metadata keys under PREFIX with a warning (repeatable; e.g. wisp)")
     ap.add_argument("--no-vision", action="store_true")
     ap.add_argument("--expert-stats", metavar="STATS.npz",
                     help="round each routed expert to NVFP4 against its inputs' statistics (tools/convert/"

@@ -116,22 +116,33 @@ def check_split(files) -> None:
 class SourceModel:
     """All shards of one model: name -> (GGUFFile, TensorInfo, shard path), in file order."""
 
-    def __init__(self, paths, described=frozenset(), size_of=None):
+    def __init__(self, paths, described=frozenset(), size_of=None, ignore_meta=()):
         """`described`: tensors whose shard may stop after its header; their names land in `short`.
             `size_of(name, tensor)`: the bytes the tensor occupies (default: the GGUF block geometry), which for an
-            Engram table of type 43 (264 bytes a 256-value row) is not what the geometry says."""
+            Engram table of type 43 (264 bytes a 256-value row) is not what the geometry says.
+            `ignore_meta`: metadata key prefixes (e.g. 'wisp') to skip with a warning instead of refusing."""
         self.paths = [pathlib.Path(p) for p in paths]
         self.files = [GGUFFile(p) for p in self.paths]
         self.sizes = [p.stat().st_size for p in self.paths]
         check_split(self.files)
         arch_name = self.files[0].metadata.get("general.architecture")
         resolved_arch = for_architecture(arch_name).name
+        ignored_prefixes = {
+            part.strip().rstrip(".")
+            for raw in (ignore_meta or ())
+            for part in str(raw).split(",")
+            if part.strip().rstrip(".")
+        }
         allowed_prefixes = STANDARD_META_PREFIXES | {resolved_arch} | ({arch_name} if isinstance(arch_name, str) and arch_name else set())
         for p, g in zip(self.paths, self.files):
-            unknown_keys = sorted(k for k in g.metadata if k.split(".", 1)[0] not in allowed_prefixes)
+            unknown_keys = sorted(k for k in g.metadata if k.split(".", 1)[0] not in (allowed_prefixes | ignored_prefixes))
             if unknown_keys:
                 shown = ", ".join(unknown_keys[:4]) + (f", and {len(unknown_keys) - 4} more" if len(unknown_keys) > 4 else "")
                 raise ConvertError(f"{p.name}: unsupported GGUF metadata ({shown})")
+            ignored_keys = sorted(k for k in g.metadata if k.split(".", 1)[0] in ignored_prefixes and k.split(".", 1)[0] not in allowed_prefixes)
+            if ignored_keys:
+                shown = ", ".join(ignored_keys[:4]) + (f", and {len(ignored_keys) - 4} more" if len(ignored_keys) > 4 else "")
+                print(f"warning: {p.name}: ignoring GGUF metadata ({shown})", flush=True)
         self.size_of = size_of or (lambda name, t: t.expected_bytes())
         self._maps: dict[pathlib.Path, np.ndarray] = {}
         self.where: dict[str, tuple] = {}
