@@ -78,7 +78,9 @@ public:
     basalt::model::ModelSession& slot_session(int b) override { return *sessions_[(size_t) b]; }
     bool vram_command(const std::string& cmd, std::string& e, bool, std::string* reply) override;
     void sleep_command(bool down, std::string& e, std::string& reply) override;
-    void between_requests(const std::string&) override {}
+    void between_requests(const std::string& line) override {
+        if (line.rfind("GEN ", 0) == 0 || line.rfind("GENI ", 0) == 0) sessions_[0]->before_request();
+    }
     Flow run_request() override;
     void enc_command(const std::string& cmd) override;
     MediaCache<Block> media_cache;
