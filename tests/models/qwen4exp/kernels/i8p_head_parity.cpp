@@ -220,6 +220,12 @@ int main(int argc, char** argv) {
         std::printf("i8p_head_parity: no CUDA device, skipped\n");
         return 77;
     }
+    int major = 0;
+    cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, 0);
+    if (major < 9) {
+        std::printf("i8p_head_parity: bit planes require sm_90+ TMA (skipped on sm_%d)\n", major);
+        return 77;
+    }
     cudaStream_t s;
     CK(cudaStreamCreate(&s));
     float *x, *y, *yr;
