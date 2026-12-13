@@ -246,6 +246,7 @@ Each idle batch slot keeps its own conversation in RAM outside the `conversation
 | `vision` | entry | `off`, `dynamic`, `cpu`, GPU number | `off` | Image input. A GPU number runs a sidecar on that card (a slice of its expert cache). `cpu` is slow. Needs a model with a vision projector. 32 MiB and 64 megapixels per image. [running](../running.md#vision---vision) |
 | `vision-exe` | entry | path | none | The sidecar encoder executable of a GPU-number or `cpu` `vision`. Default: `basalt-vision` (with the engine's suffix, `.exe` on Windows) beside the engine binary. |
 | `media-cache` | entry | switch | off | With `vision` `dynamic`: an image seen before is sent to the engine as the embeddings it still holds, not encoded again, when the engine supports it. |
+| `vision-cache-mib` | entry | integer (MiB) | `1024` | Disk cache retention budget in MiB for encoded vision embeddings (`SVE1` files under the temp `basalt-vision-*` folder) for both `dynamic` and sidecar encoders. Raising it avoids re-encoding earlier images in long multi-image histories; with `media-cache` on, retained embeddings also stay in RAM. |
 | `image-url-host` | server | `HOST` or `HOST:PORT`, repeatable | none | Allow `http(s)` image URLs on this host from other machines. [image sources](image-sources.md) |
 | `image-dir` | server | directory, repeatable | none | Allow image files under this directory from other machines. [image sources](image-sources.md) |
 | `image-remote-only` | server | switch | off | Treat this machine's requests as remote too. [image sources](image-sources.md) |
