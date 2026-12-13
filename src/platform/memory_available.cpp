@@ -475,6 +475,14 @@ void release_free_heap() {
 #endif
 }
 
+void trim_working_set() {
+#if defined(_WIN32)
+    // Locked and page-locked pages (the resident experts, the checkpoint pool) stay; the rest goes to the standby or
+    // modified lists, where the OS can hand it to others or write it to the page file. Hot pages fault back cheaply.
+    (void) K32EmptyWorkingSet(GetCurrentProcess());
+#endif
+}
+
 namespace {
 std::atomic<bool> g_guard_on{false};
 std::atomic<RamLevel> g_guard_level{RamLevel::Ok};

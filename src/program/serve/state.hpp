@@ -203,6 +203,13 @@ public:
     /// the cache) is not touched, and a conversation dropped here is read again by the turn that would have resumed it.
     /// Answers one `CACHE conversations=N ram_mib=M disk_conversations=K disk_mib=L` line and the `CONV` figures.
     void clear_conversation_cache();
+    /// The memory trim (the `TRIM` command, POST /v1/trim; also run by the guard before it would stop a request):
+    /// parked conversations go to the disk tier, `deep` (between requests only) also writes the live conversation
+    /// there, then `trim_ram` gives memory back. Engine thread only. Returns the MiB free before and after.
+    std::pair<long long, long long> trim(bool deep, const char* why);
+    /// The give-backs that are safe from any thread: the mapped experts view, the pooled checkpoint blocks, the free
+    /// heap and the working set's unlocked pages. Returns the MiB it freed (by the OS reading).
+    long long trim_ram();
     /// capture_admit for a step of the disk tier that takes no whole image (a write from a session, a read with the
     /// K/V left in its files).  When RAM refuses it while the RAM tier holds conversations, those leave for the disk
     /// tier until RAM admits it or none is left to go (conversation_cache_to_store), and the caller waits for the
@@ -448,6 +455,7 @@ public:
     bool in_eof{};
     std::mutex ram_stop_mu{};
     std::string ram_stop_reason{};
+    std::atomic<int64_t> ram_trim_ms{-1};   // when the guard last trimmed at RamLevel::Critical (steady ms; -1: not)
     uint64_t guard_floor{};
     uint64_t ready_avail{};
     uint64_t ready_footprint{};

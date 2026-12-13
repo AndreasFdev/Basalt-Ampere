@@ -250,12 +250,32 @@ int Runtime::next_line_within(std::string& out, int ms) {
 
 bool Runtime::halted() {
     if (stop_req.load() || stdin_lost.load()) return true;
-    if (basalt::platform::ram_guard_level() != basalt::platform::RamLevel::Critical) return false;
+    basalt::platform::MemoryStalls stalls;
+    uint64_t avail = 0, floor = 0;
+    if (basalt::platform::ram_guard_level(&avail, &floor, &stalls) != basalt::platform::RamLevel::Critical) {
+        if (ram_trim_ms.load(std::memory_order_relaxed) >= 0 &&
+            basalt::platform::ram_guard_level() == basalt::platform::RamLevel::Ok)
+            ram_trim_ms.store(-1);   // RAM came back: the next critical spell trims again
+        return false;
+    }
+    // Critical: trim first (only the give-backs that are safe from any thread; the decode loop's shed moved the
+    // parked conversations to disk already), then let the request run on for a grace window while the OS pages the
+    // trimmed memory out. Below the hard floor, or still critical after the window, the request stops as before.
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t at = ram_trim_ms.load();
+    if (at < 0 && ram_trim_ms.compare_exchange_strong(at, now)) {
+        const long long got = trim_ram();
+        basalt::log::warn("basalt serve", "RAM critical (%llu MiB free < %llu MiB guard): trimmed %+lld MiB, the "
+                          "request runs on for up to %llu s", (unsigned long long) (avail >> 20),
+                          (unsigned long long) (floor >> 20), got,
+                          (unsigned long long) (basalt::platform::kRamTrimGraceMs / 1000));
+        at = now;
+    }
+    const bool above_hard = basalt::platform::available_memory() >= basalt::platform::ram_hard_floor(floor);
+    if (above_hard && now - at < (int64_t) basalt::platform::kRamTrimGraceMs) return false;
     std::lock_guard<std::mutex> lock(ram_stop_mu);
     if (!ram_stop_reason.empty()) return true;
-    uint64_t avail = 0, floor = 0;
-    basalt::platform::MemoryStalls stalls;
-    if (basalt::platform::ram_guard_level(&avail, &floor, &stalls) != basalt::platform::RamLevel::Critical) return false;
     const uint64_t footprint = (uint64_t) basalt::platform::process_memory().footprint_mib << 20;
     const uint64_t own = ready_footprint > 0 && footprint > ready_footprint ? footprint - ready_footprint : 0;
     const uint64_t drop = ready_avail > avail ? ready_avail - avail : 0;
@@ -491,6 +511,7 @@ int Runtime::init_protocol() {
     {
         std::lock_guard<std::mutex> lock(ram_stop_mu);
         ram_stop_reason.clear();
+        ram_trim_ms.store(-1);
     }
 
     after_input_start();
