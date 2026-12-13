@@ -336,6 +336,41 @@ class Bf16ProjTest(unittest.TestCase):
             meta = json.loads(mf.read("meta"))
             self.assertEqual(meta["dflash2"]["section"], "dflash2/data")
 
+    def test_mtp_source_rejects_mismatched_embedding_length(self):
+        from gguf_writer import GGUFWriter
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            rng = np.random.default_rng(7)
+            g = GGUFWriter()
+            g.add("general.architecture", "qwen4exp")
+            g.add("qwen4exp.block_count", 1, "u32")
+            g.add("qwen4exp.embedding_length", 64, "u32")
+            g.add("qwen4exp.ssm.state_size", 8, "u32")
+            g.add("qwen4exp.ssm.group_count", 2, "u32")
+            g.add("qwen4exp.ssm.time_step_rank", 4, "u32")
+            g.add("qwen4exp.hyper_connection.low_rank", 6, "u32")
+            g.add("qwen4exp.hyper_connection.count", 4, "u32")
+            g.add("tokenizer.ggml.tokens", ["<a>", "<b>"])
+            g.add("tokenizer.chat_template", "{{ x }}")
+            w_f32 = (rng.standard_normal((16, 64)) * 0.2).astype(np.float32)
+            w_bf16 = ((w_f32.view(np.uint32) >> 16) & 0xFFFF).astype("<u2")
+            g.add_raw("blk.0.attn_k.weight", [64, 16], "BF16", w_bf16.tobytes())
+            g.add_f32("blk.0.ffn_gate_inp.weight", rng.standard_normal((2, 64)).astype(np.float32))
+            gguf = g.write(d / "m-00001-of-00001.gguf")
+
+            mtp_dir = d / "mtp-src"
+            mtp_dir.mkdir()
+            args = convert.argparse.Namespace(
+                gguf=[str(gguf)], mmproj=None, hf_dir=None, dspark=None, dfly=None,
+                out=str(d / "out.basalt"), mtp_source=str(mtp_dir), mtp_dense=None, draft_vocab=None,
+                name="Tiny", compat_bf16=True, no_vision=True, force=True,
+                sections_from=None, dry_run=False, workers=1, dense_q6k=False,
+                nvfp4=False, checkpoint=None, dflash2=None, legacy_pack=False,
+            )
+            with self.assertRaises(SystemExit):
+                convert.convert(args)
+
 
 class PleTypeCheckTest(unittest.TestCase):
     def test_accepted_and_refused_ple_types(self):

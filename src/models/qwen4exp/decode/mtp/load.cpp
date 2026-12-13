@@ -54,6 +54,15 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
                 from.push_back(t.off);
                 const bool hc = is_hc8_matrix(t);
                 if (hc) {   // the 8-bit copy from the model file's table
+                    const int LR = (int) g.hc_lr, D = (int) (g.hc * g.n_embd);
+                    const bool is_down = t.name.find("input_mix_weight_down") != std::string::npos;
+                    const int exp_r = is_down ? LR : D, exp_c = is_down ? D : LR;
+                    if (t.rows != exp_r || t.cols != exp_c) {
+                        err = "mtp: " + t.name + " is " + std::to_string(t.rows) + "x" + std::to_string(t.cols) +
+                              ", expected " + std::to_string(exp_r) + "x" + std::to_string(exp_c) +
+                              " (incompatible MTP draft layer for this model)";
+                        return false;
+                    }
                     t.dev = hc8_table_adopt("mtp." + t.name, nullptr, (int) t.rows, (int) t.cols, plan);
                     if (t.dev == nullptr) { err = "mtp: no 8-bit copy of " + t.name; return false; }
                     staged += t.bytes;

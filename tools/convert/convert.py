@@ -1095,6 +1095,13 @@ def convert(a) -> None:
             dense = S.Dense(model, a.compat_bf16, arch)
             # a dense model (no routed experts, qwen4exp's n_expert 0) has no experts section
             experts = S.Experts(model) if any(n.endswith("_exps.weight") for n in model.where) else None
+        if a.mtp_source:
+            n_embd = int(kv.get(f"{arch.name}.embedding_length") or 0)
+            if n_embd != S.MTP_H:
+                raise S.ConvertError(
+                    f"--mtp-source provides a {S.MTP_H}-wide Flash-Next MTP draft layer, but this {arch.name} model "
+                    f"has embedding_length={n_embd}; use DFlash2 (--dflash2 / --sections-from) instead"
+                )
         mtp = S.Mtp(a.mtp_source, a.mtp_dense) if a.mtp_source else None
         n_vocab = len(kv.get("tokenizer.ggml.tokens") or []) or None
         draft_vocab = S.draft_vocab_bytes(a.draft_vocab, n_vocab) if a.draft_vocab else None
