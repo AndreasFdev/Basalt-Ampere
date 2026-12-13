@@ -109,9 +109,15 @@ namespace {
 // The index keys of the groups the call closed.
 void index_keys(const CompressArgs& a, const float* pre, const int32_t* row_of, const int32_t* pos, int n_tokens,
                 cudaStream_t s) {
+#if BASALT_CUDA_CC >= 90
     index_key_kernel<<<dim3(kKeyBlocks, n_tokens), 32 * kKeyRows, 0, s>>>(pre, row_of, pos, a.ratio, a.rms_eps, a.w_idx_k,
                                                                           a.idx_k_norm_w, a.rope_freq, a.comp_ik,
                                                                           a.format == CacheFormat::Fp8);
+#else
+    index_key_kernel<<<n_tokens, 32 * kKeyRows, 0, s>>>(pre, row_of, pos, a.ratio, a.rms_eps, a.w_idx_k,
+                                                        a.idx_k_norm_w, a.rope_freq, a.comp_ik,
+                                                        a.format == CacheFormat::Fp8);
+#endif
     check_launch("index_key");
 }
 }  // namespace
@@ -241,10 +247,13 @@ void indexer_rank(const IndexerArgs& a, const float* qr, const int32_t* pos, int
     idx_rope_round_kernel<<<dim3(n_tokens, kIdxHeads), kIdxDim, 0, s>>>(w.iq, pos, a.rope_freq, a.format == CacheFormat::Fp8);
     const int n_blk = (a.n_comp + a.block_size - 1) / a.block_size;
     const float w_scale = 1.0f / sqrtf((float) (kIdxHeads * kIdxDim));
+#if BASALT_CUDA_CC >= 100
+#if BASALT_CUDA_CC >= 100
     if (a.format == CacheFormat::Fp8 && a.mode == IndexMode::Level2) {
         run_level2_tc(a, w.iq, w.iw, pos, n_tokens, w_scale, w.scores, s);
         return;
     }
+#endif
     if (a.format == CacheFormat::Fp8) {
         const int n_tiles = (a.n_comp + kTcRows - 1) / kTcRows;
         const int sms = device_sms();
@@ -262,7 +271,9 @@ void indexer_rank(const IndexerArgs& a, const float* qr, const int32_t* pos, int
             const dim3 g(std::max(1, std::min(n_tiles, 2 * sms)), 1);
             launch_idx_score_tc<8>(g, s, w.iq, w.iw, pos, n_tokens, a.comp_ik, a.n_comp, a.ratio, w_scale, w.scores);
         }
-    } else {
+    } else
+#endif
+    {
         if (a.mode == IndexMode::Level2)
             mark_blocks_kernel<<<n_tokens, 256, 0, s>>>(a.cand_ids, a.cand_n, n_blk, pos, a.n_comp, a.ratio,
                                                         a.block_size, w.blk_ok);
@@ -361,19 +372,24 @@ void indexer_select_batch(const IndexerArgs& a, const float* qr, const float* x,
     gemm_bf16(a.w_proj, x, n_tokens, a.n_embd, kIdxHeads, w.iw, stream);
     const int n_blk = (a.n_comp + a.block_size - 1) / a.block_size;
     const float w_scale = 1.0f / sqrtf((float) (kIdxHeads * kIdxDim));
+#if BASALT_CUDA_CC >= 100
     if (a.format == CacheFormat::Fp8 && a.mode == IndexMode::Level2) {
         run_level2_tc(a, w.iq, w.iw, pos, n_tokens, w_scale, w.scores, s);
         return;
     }
+#endif
     if (a.mode == IndexMode::Level2) mark_blocks_kernel<<<n_tokens, 256, 0, s>>>(a.cand_ids, a.cand_n, n_blk, pos, a.n_comp, a.ratio,
                                                           a.block_size, w.blk_ok);
     // the fp16 cache keeps idx_score_kernel
+#if BASALT_CUDA_CC >= 100
     if (a.format == CacheFormat::Fp8) {
         const int n_tiles = (a.n_comp + kTcRows - 1) / kTcRows;
         const int gy = (n_tokens + kTcTok - 1) / kTcTok;
         const int gx = std::max(1, std::min(n_tiles, gy == 1 ? 2 * device_sms() : kTcScoreBlocks));
         launch_idx_score_tc<kTcTok>(dim3(gx, gy), s, w.iq, w.iw, pos, n_tokens, a.comp_ik, a.n_comp, a.ratio, w_scale, w.scores);
-    } else {
+    } else
+#endif
+    {
         dim3 grid(std::min((a.n_comp + 127) / 128, kScoreBlocks), n_tokens);
         idx_score_kernel<<<grid, 128, 0, s>>>(w.iq, w.iw, pos, a.comp_ik, a.n_comp, a.ratio,
                                               a.block_size, a.mode == IndexMode::Level2 ? w.blk_ok : nullptr, n_blk,
