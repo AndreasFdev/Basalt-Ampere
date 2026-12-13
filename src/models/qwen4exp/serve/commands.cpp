@@ -9,6 +9,8 @@
 #include "../../../program/tokenizer/unicode_flags.hpp"
 #include "../../../program/cli/tokens.hpp"
 
+#include <algorithm>
+
 namespace basalt::models::qwen4exp::serve {
 
 int64_t Engine::gpu_slots() const {
@@ -282,6 +284,8 @@ int Engine::init() {
     if (const int code = init_tiers()) return code;
     if (const int code = init_memory()) return code;
     if (const int code = capture_windows()) return code;
+    // Keep staging through tier sizing so the RAM copy cannot use the first image's upload budget.
+    if (o.vision_in_engine) vis_enc.release_staging();
     return init_slots();   // (it reads what the tiers and the windows set: the adaptive tier, the window width)
 }
 
