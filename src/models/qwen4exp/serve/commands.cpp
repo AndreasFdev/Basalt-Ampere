@@ -9,6 +9,8 @@
 #include "../../../program/tokenizer/unicode_flags.hpp"
 #include "../../../program/cli/tokens.hpp"
 
+#include <algorithm>
+
 namespace basalt::models::qwen4exp::serve {
 
 int64_t Engine::gpu_slots() const {
@@ -213,6 +215,23 @@ Engine::~Engine() {
     fixed_res_d.clear();
 }
 
+void Session::before_request() {
+    const double minutes = e_.o.expert_profile_save_min;
+    if (e_.heat.empty() || !(minutes > 0) ||
+        Clock::now() - e_.profile_saved_at < std::chrono::duration<double>(minutes * 60.0)) return;
+
+    // Let the worker finish publishing swaps before taking a snapshot. A prompt's loan
+    // may still be returning after a short reply. Never rank those slots as missing.
+    e_.ba_join();
+    if (std::none_of(e_.heat.begin(), e_.heat.end(), [](double h) { return h > 0; })) return;
+    std::string err;
+    if (!e_.finish_loan_return(true, err)) {
+        basalt::log::warn("basalt serve", "expert profile save deferred: %s", err.c_str());
+        return;
+    }
+    e_.save_profile("periodic");
+}
+
 void Engine::at_exit() {
     std::string e;
     (void) finish_loan_return(true, e);
@@ -269,6 +288,8 @@ int Engine::init() {
     if (const int code = init_tiers()) return code;
     if (const int code = init_memory()) return code;
     if (const int code = capture_windows()) return code;
+    // Keep staging through tier sizing so the RAM copy cannot use the first image's upload budget.
+    if (o.vision_in_engine) vis_enc.release_staging();
     return init_slots();   // (it reads what the tiers and the windows set: the adaptive tier, the window width)
 }
 
