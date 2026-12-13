@@ -683,32 +683,6 @@ void launch(const Segment* seg, int nseg, int64_t w_cols, const void* act, int64
 
 }  // namespace
 
-size_t plane_bytes(int64_t rows, int64_t cols) { return scale_off(rows, cols) + (size_t) rows * sizeof(float); }
-float* plane_scales(void* plane, int64_t rows, int64_t cols) {
-    return reinterpret_cast<float*>(static_cast<uint8_t*>(plane) + scale_off(rows, cols));
-}
-
-void quantize_into(const void* x, In in, int64_t rows, int64_t cols, int64_t ld, int8_t* codes, float* sc, void* stream) {
-    if (rows <= 0) return;
-    if (cols % 4 != 0 || ld % 4 != 0) {
-        basalt::log::error("basalt", "i8 gemm: rows of %lld values (ld %lld)", (long long) cols, (long long) ld);
-        std::exit(1);
-    }
-    const cudaStream_t s = (cudaStream_t) stream;
-    const unsigned grid = (unsigned) rows;
-    if (in == In::F32)
-        quantize_kernel<float><<<grid, QT, 0, s>>>(static_cast<const float*>(x), cols, ld, codes, sc);
-    else if (in == In::F16)
-        quantize_kernel<__half><<<grid, QT, 0, s>>>(static_cast<const __half*>(x), cols, ld, codes, sc);
-    else
-        quantize_kernel<__nv_bfloat16><<<grid, QT, 0, s>>>(static_cast<const __nv_bfloat16*>(x), cols, ld, codes, sc);
-    ck("quantize");
-}
-
-void quantize(const void* x, In in, int64_t rows, int64_t cols, int64_t ld, void* plane, void* stream) {
-    quantize_into(x, in, rows, cols, ld, static_cast<int8_t*>(plane), plane_scales(plane, rows, cols), stream);
-}
-
 namespace {
 // gemm_segmented's schedule for a product of more than kGemvMaxT tokens: the tile (bt x br), its K splits, stream-K,
 // persistent CTAs. `ws_bytes` 0: no workspace.
@@ -818,6 +792,32 @@ void gemm_segmented(const Segment* seg, int nseg, int64_t w_cols, const void* ac
 #include "i8_gemm_ada.cuh"
 namespace basalt::prefill::i8 {
 #endif  // BASALT_CUDA_CC >= 90
+
+size_t plane_bytes(int64_t rows, int64_t cols) { return scale_off(rows, cols) + (size_t) rows * sizeof(float); }
+float* plane_scales(void* plane, int64_t rows, int64_t cols) {
+    return reinterpret_cast<float*>(static_cast<uint8_t*>(plane) + scale_off(rows, cols));
+}
+
+void quantize_into(const void* x, In in, int64_t rows, int64_t cols, int64_t ld, int8_t* codes, float* sc, void* stream) {
+    if (rows <= 0) return;
+    if (cols % 4 != 0 || ld % 4 != 0) {
+        basalt::log::error("basalt", "i8 gemm: rows of %lld values (ld %lld)", (long long) cols, (long long) ld);
+        std::exit(1);
+    }
+    const cudaStream_t s = (cudaStream_t) stream;
+    const unsigned grid = (unsigned) rows;
+    if (in == In::F32)
+        quantize_kernel<float><<<grid, QT, 0, s>>>(static_cast<const float*>(x), cols, ld, codes, sc);
+    else if (in == In::F16)
+        quantize_kernel<__half><<<grid, QT, 0, s>>>(static_cast<const __half*>(x), cols, ld, codes, sc);
+    else
+        quantize_kernel<__nv_bfloat16><<<grid, QT, 0, s>>>(static_cast<const __nv_bfloat16*>(x), cols, ld, codes, sc);
+    ck("quantize");
+}
+
+void quantize(const void* x, In in, int64_t rows, int64_t cols, int64_t ld, void* plane, void* stream) {
+    quantize_into(x, in, rows, cols, ld, static_cast<int8_t*>(plane), plane_scales(plane, rows, cols), stream);
+}
 
 void gemv_segmented(const Segment* seg, int nseg, int64_t w_cols, const void* act, int64_t tokens, Epilogue epi, void* stream) {
     if (tokens <= 0 || nseg < 1) return;

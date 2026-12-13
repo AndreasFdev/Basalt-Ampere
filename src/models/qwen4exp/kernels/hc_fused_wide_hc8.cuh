@@ -22,6 +22,7 @@
 
 namespace basalt::kernels {
 namespace {
+#if BASALT_CUDA_CC >= 90
 // ---------------------------------------------------------------- a wide window in the 8-bit copy form (hc8)
 // More tokens than a tile without int8-row copies: the same stage split over the whole window, matching cn_x, cn_dot,
 // cn_lo, hc_up_main_mma8<..., false>, hc_router_rows and hc_top10 bit for bit.
@@ -334,6 +335,14 @@ __global__ void __launch_bounds__(THREADS) hc_wide_top10_kernel(const __grid_con
 }
 #endif
 
+// a wide read's scratch for kHcMaxWindow tokens; consecutive reads take turns (a read on another stream beside one)
+constexpr int kWideSlots = 2;
+constexpr size_t kWideXq = (size_t) kHcMaxWindow * (D / 32) * sizeof(HcQ81), kWideCnp = (size_t) kHcMaxWindow * CN_HS * CN_ROWS * 4,
+                 kWideCns = (size_t) kHcMaxWindow * CN_HS * 4, kWideLoq = (size_t) kHcMaxWindow * (LR / 32) * sizeof(HcQ81);
+constexpr size_t kWideSlotBytes = (kWideXq + kWideCnp + kWideCns + kWideLoq + 1023) & ~(size_t) 1023;
+int g_wide_slot = 0;
+constexpr size_t CN_SLOT = (size_t) CN_PART + CN_SSN;
+#endif  // BASALT_CUDA_CC >= 90
 struct DevInfo {
     std::atomic<bool> checked{false};
     bool ok = false;
@@ -343,13 +352,6 @@ struct DevInfo {
     float* cn = nullptr;                  // [NSLOT][MAXT * CN_HS * CN_ROWS + MAXT * CN_HS] (HcLaunch::cnp)
     char* wide = nullptr;                 // [kWideSlots][kWideSlotBytes]: the wide reads' scratch (WideArgs)
 };
-// a wide read's scratch for kHcMaxWindow tokens; consecutive reads take turns (a read on another stream beside one)
-constexpr int kWideSlots = 2;
-constexpr size_t kWideXq = (size_t) kHcMaxWindow * (D / 32) * sizeof(HcQ81), kWideCnp = (size_t) kHcMaxWindow * CN_HS * CN_ROWS * 4,
-                 kWideCns = (size_t) kHcMaxWindow * CN_HS * 4, kWideLoq = (size_t) kHcMaxWindow * (LR / 32) * sizeof(HcQ81);
-constexpr size_t kWideSlotBytes = (kWideXq + kWideCnp + kWideCns + kWideLoq + 1023) & ~(size_t) 1023;
-int g_wide_slot = 0;
-constexpr size_t CN_SLOT = (size_t) CN_PART + CN_SSN;
 DevInfo g_dev[16];
 std::mutex g_dev_mu;
 
@@ -370,6 +372,10 @@ const DevInfo& dev_info() {
             cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev);
             cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev);
             d.sms = sms;
+#if BASALT_CUDA_CC < 90
+            (void) optin;
+            d.ok = false;
+#else
             d.ok = basalt::core::cuda_cc_is_ours(major, minor) && optin >= SMEM + 1024 &&
                    cudaMalloc((void**) &d.t10, ((size_t) NE + (size_t) sms * 2 * KT) * 4) == cudaSuccess &&
                    cudaMalloc((void**) &d.cn, (size_t) NSLOT * CN_SLOT * 4) == cudaSuccess &&
@@ -388,6 +394,7 @@ const DevInfo& dev_info() {
                 d.ok = d.ok && cudaFuncSetAttribute(kWideX8[t], cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM) == cudaSuccess;
             }
             cudaGetLastError();
+#endif  // BASALT_CUDA_CC >= 90
             d.checked.store(true, std::memory_order_release);
         }
     }

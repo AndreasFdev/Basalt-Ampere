@@ -59,7 +59,13 @@ namespace basalt::kernels {
 
 #ifdef HC_FUSED_VARIANT
 bool hc_fused_supported_a3b() { return dev_info().ok; }
-void hc_fused_set_debug_a3b(unsigned long long* dbg) { g_dbg = dbg; }
+void hc_fused_set_debug_a3b(unsigned long long* dbg) {
+#if BASALT_CUDA_CC >= 90
+    g_dbg = dbg;
+#else
+    (void) dbg;
+#endif
+}
 #else
 bool hc_fused_supported_a3b();
 void hc_fused_set_debug_a3b(unsigned long long* dbg);
@@ -67,11 +73,14 @@ void hc_fused_set_debug_a3b(unsigned long long* dbg);
 bool hc_fused_supported() { return dev_info().ok && hc_fused_supported_a3b(); }
 void hc_fused_init() { (void) hc_fused_supported(); }
 void hc_fused_set_debug(unsigned long long* dbg) {
+#if BASALT_CUDA_CC >= 90
     g_dbg = dbg;
+#endif
     hc_fused_set_debug_a3b(dbg);
 }
 #endif
 
+#if BASALT_CUDA_CC >= 90
 #ifdef HC_FUSED_VARIANT   // another width's build keeps its copies of these to itself
 namespace {
 #endif
@@ -348,6 +357,7 @@ static void hc_fused_read_wide_hc8(const HcFusedArgs& a, void* stream) {
         std::exit(1);
     }
 }
+#endif  // BASALT_CUDA_CC >= 90
 
 // A window of more tokens than a tile (MAXT: the tokens' x rows share one CTA's shared memory) runs as one read per tile
 // of MAXT tokens, each with its own counter set; every token's outputs are independent of the tile it is in.  The tiles
@@ -379,6 +389,11 @@ void HC_FUSED_READ(const HcFusedArgs& a, void* stream) {
         basalt::log::error("basalt", "hc_fused_read: built for width %d, called at %d", N, a.n_embd);
         std::exit(1);
     }
+#if BASALT_CUDA_CC < 90
+    (void) stream;
+    basalt::log::error("basalt", "hc_fused_read requires sm_90+ TMA (use hc8_gr_read_multi or hc_fp8_mix_read on sm_89)");
+    std::exit(1);
+#else
     if (a.T <= MAXT) {
         hc_fused_read_tile(a, stream);
         return;
@@ -425,6 +440,7 @@ void HC_FUSED_READ(const HcFusedArgs& a, void* stream) {
             for (int r = 0; r < 4; ++r) { b.pf[r] = nullptr; b.pf_bytes[r] = 0; }
         hc_fused_read_tile(b, stream, t0 > 0, t0 == 0);
     }
+#endif  // BASALT_CUDA_CC < 90
 }
 
 #ifdef HC_FUSED_DISPATCH
