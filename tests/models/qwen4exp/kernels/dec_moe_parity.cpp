@@ -588,8 +588,10 @@ int main(int argc, char** argv) {
         while (std::getline(ss, t, ',')) layers.push_back(std::atoi(t.c_str()));
     }
     const bool a3b_kq = std::strcmp(argv[1], "--a3b-kq") == 0;
-    const bool a3b = a3b_kq || std::strcmp(argv[1], "--a3b") == 0;
-    const bool nvfp4 = (a3b && !a3b_kq) || std::strcmp(argv[1], "--nvfp4") == 0, kq = a3b_kq || std::strcmp(argv[1], "--kq") == 0;
+    const bool a3b_gsq = std::strcmp(argv[1], "--a3b-gsq") == 0;
+    const bool a3b = a3b_kq || a3b_gsq || std::strcmp(argv[1], "--a3b") == 0;
+    const bool nvfp4 = (a3b && !a3b_kq && !a3b_gsq) || std::strcmp(argv[1], "--nvfp4") == 0,
+               kq = a3b_kq || a3b_gsq || std::strcmp(argv[1], "--kq") == 0;
     if (a3b) { H = 2048; FF = 512; NE = 256; KK = 8; MT = K::kDmCap / 8; stress_n = 0; }
     const bool synth = nvfp4 || kq;
     std::unique_ptr<basalt::GgufFile> gguf_p;
@@ -602,7 +604,10 @@ int main(int argc, char** argv) {
     std::vector<std::pair<int, int>> fmt(64, {-1, -1});
     std::vector<int> auto_layers;
     if (nvfp4) { fmt[0] = {40, 40}; auto_layers.push_back(0); layers.clear(); }
-    if (a3b_kq) {   // the pairs of Unsloth's Qwen4-35B-A3B Q4_K_M / Q4_K_XL / Q6_K / Q8_0 files
+    if (a3b_gsq) {   // representative GSQ-RCO i-quant down pairs at Qwen4-35B-A3B geometry
+        fmt[0] = {18, 18}; fmt[1] = {16, 17}; fmt[2] = {21, 21}; fmt[3] = {22, 22}; fmt[4] = {19, 16};
+        auto_layers = {0, 1, 2, 3, 4}; stress_n = 0;
+    } else if (a3b_kq) {   // the pairs of Unsloth's Qwen4-35B-A3B Q4_K_M / Q4_K_XL / Q6_K / Q8_0 files
         fmt[0] = {12, 13}; fmt[1] = {23, 13}; fmt[2] = {12, 14}; fmt[3] = {13, 14}; fmt[4] = {14, 14}; fmt[5] = {8, 8};
         auto_layers = {0, 1, 2, 3, 4, 5}; stress_n = 0;
     } else if (kq) {
