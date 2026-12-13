@@ -267,8 +267,9 @@ def splice_ple(a) -> None:
         ple = C.ple_table(ck, Q4.Spec.from_text_config(ck.text).ple_head_dim, quant=a.ple_q)
     except (S.ConvertError, Q4.SpecError) as e:
         die(str(e))
-    rec = [c for c in (meta.get("conversions") or {}).get("tensors") or [] if c.get("name") == name]
-    if len(rec) != 1:
+    convs = meta.setdefault("conversions", {}).setdefault("tensors", [])
+    rec = [c for c in convs if c.get("name") == name]
+    if len(rec) > 1:
         die(f"{src}: meta.conversions has {len(rec)} records of {name}")
     g_off, g_size = base.section("gguf")
     order = sorted(tens, key=lambda n: tens[n]["offset"])
@@ -298,7 +299,10 @@ def splice_ple(a) -> None:
         for n, o in zip(order, offs):
             tens[n]["offset"] = o
         t.update(type=ple.type_name, type_id=ple.type_id, bytes=ple.nbytes)
-        rec[0].update(ple.conversion)
+        if rec:
+            rec[0].update(ple.conversion)
+        else:
+            convs.append({"name": name, **ple.conversion})
         job.bytes("meta", json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         w.close()
         ok = True

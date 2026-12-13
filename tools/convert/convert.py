@@ -308,13 +308,14 @@ def convert(a) -> None:
     try:
         print("reading the source GGUFs ...", flush=True)
         model = S.SourceModel(paths, frozenset(arch.own_sections) if base is not None else frozenset(),
-                              size_of=lambda name, t: arch.own_section_bytes(name, t))
+                              size_of=lambda name, t: arch.own_section_bytes(name, t),
+                              ignore_meta=getattr(a, "ignore_meta", None) or ())
         arch.split_source(model, {k: v for g in model.files for k, v in g.metadata.items()})
         kv, tensors = source_tensors(model, arch.own_sections)
         own = {n: model.where[n][1] for n in arch.own_sections if n in model.where}
         if not arch.side_sections:
             arch.check(kv, own)
-        arch.check_tensors({n: t for n, _, _, _, t in tensors})
+        arch.check_tensors({n: t for n, _, _, _, t in tensors}, kv)
         for k, v in arch.sampling_kv.items():
             kv.setdefault(k, v)
         hf_meta = arch.hf_meta(hf_dir) if hf_dir else {}
@@ -333,6 +334,13 @@ def convert(a) -> None:
             dense = S.Dense(model, a.compat_bf16, arch)
             # a dense model (no routed experts, qwen4exp's n_expert 0) has no experts section
             experts = S.Experts(model) if any(n.endswith("_exps.weight") for n in model.where) else None
+        if a.mtp_source:
+            n_embd = int(kv.get(f"{arch.name}.embedding_length") or 0)
+            if n_embd and n_embd != S.MTP_H:
+                raise S.ConvertError(
+                    f"--mtp-source provides a {S.MTP_H}-wide Flash-Next MTP draft layer, but this {arch.name} model "
+                    f"has embedding_length={n_embd}; use DFlash2 (--dflash2 / --sections-from) instead"
+                )
         mtp = S.Mtp(a.mtp_source, a.mtp_dense) if a.mtp_source else None
         n_vocab = len(kv.get("tokenizer.ggml.tokens") or []) or None
         draft_vocab = S.draft_vocab_bytes(a.draft_vocab, n_vocab) if a.draft_vocab else None
@@ -376,9 +384,32 @@ def convert(a) -> None:
                 job.chunks("experts", experts.chunks(), experts.total)
                 job.bytes("experts.layout", experts.layout_text())
             t = time.time()
-            offs = w.add_parts("gguf", [(src, off, size) for _, src, off, size, _ in tensors], TENSOR_ALIGN)
+            gguf_parts = []
+            gguf_meta = []
+            q8_records = []
+            for name, src, off, size, tensor in tensors:
+                if a.compat_bf16 and arch.needs_q8_proj(name, tensor.type_name, tensor.shape):
+                    q8_nb = (tensor.elements // 32) * 34
+                    if dry:
+                        gguf_parts.append((src, 0, q8_nb))
+                        gguf_meta.append(("Q8_0", 8, q8_nb))
+                    else:
+                        try:
+                            q8_bytes, rec = S.q8_0_tensor(model.bytes(name), tensor.type_name)
+                        except ValueError as e:
+                            die(f"{name}: {e}")
+                        q8_path = Path(tmp) / f"q8_{len(q8_records)}.bin"
+                        q8_path.write_bytes(q8_bytes)
+                        gguf_parts.append((q8_path, 0, len(q8_bytes)))
+                        q8_records.append({"name": name, "shard": Path(src).name, **rec})
+                        gguf_meta.append(("Q8_0", 8, len(q8_bytes)))
+                else:
+                    gguf_parts.append((src, off, size))
+                    gguf_meta.append((tensor.type_name, tensor.type_id, size))
+            offs = w.add_parts("gguf", gguf_parts, TENSOR_ALIGN)
             job._report("gguf", w.entries[-1][2], time.time() - t)
             tensor_offsets = dict(zip((x[0] for x in tensors), offs))
+            tensor_meta = dict(zip((x[0] for x in tensors), gguf_meta))
             own_entries = {}
             copied = []
             for name, section in arch.own_sections.items():
@@ -419,12 +450,16 @@ def convert(a) -> None:
                 prefixes = ("vision/", "dspark/") if mtp_gguf is not None else ("mtp/", "vision/", "dspark/")
                 if mtp_lost:
                     print(mtp_lost_note(a.sections_from), flush=True)
+                drafter_sections = {"dfly", "dflash2", "dflash2/data"}
+                if isinstance(base_meta.get("dflash2"), dict) and isinstance(base_meta["dflash2"].get("section"), str):
+                    if base_meta["dflash2"]["section"]:
+                        drafter_sections.add(base_meta["dflash2"]["section"])
                 for name in base.names():
                     if mtp_lost and name in MTP_LAYER_SECTIONS:
                         continue
                     # the block drafters (hy4flash's DFly 2, qwen4exp's DFlash 2) read the model's own hidden states and
                     # tokens, so a pack of the same model takes them as they are
-                    if name != "vision/text_vocab" and (name in ("dfly", "dflash2") or name.startswith(prefixes)):
+                    if name != "vision/text_vocab" and (name in drafter_sections or name.startswith(prefixes)):
                         off, size = base.section(name)
                         job.file(name, a.sections_from, off, size)
                         if not dry and w.entries[-1][3] != base.sections[name][2]:
@@ -484,10 +519,10 @@ def convert(a) -> None:
                 "converter": {"tool": "tools/convert/convert.py"},
                 "sources": sources,
                 "gguf_kv": kv,
-                "tensors": {**{n: {"type": t.type_name, "type_id": t.type_id, "shape": [int(d) for d in t.shape],
-                                   "bytes": nb, "offset": tensor_offsets[n]}
-                               for n, _, _, nb, t in tensors}, **own_entries},
-                "conversions": {"compat_bf16": a.compat_bf16, "tensors": dense.records},
+                "tensors": {**{n: {"type": tensor_meta[n][0], "type_id": tensor_meta[n][1], "shape": [int(d) for d in t.shape],
+                                   "bytes": tensor_meta[n][2], "offset": tensor_offsets[n]}
+                               for n, _, _, _, t in tensors}, **own_entries},
+                "conversions": {"compat_bf16": a.compat_bf16, "tensors": dense.records + q8_records},
                 "license": arch.license(kv),
                 **arch.meta_extra(kv, {n: t for n, _, _, _, t in tensors}, own),
                 "mtp": base_meta.get("mtp") if base is not None else None if mtp is None else {"source_sha256": mtp.source_sha256(),
@@ -594,6 +629,9 @@ def main():
     ap.add_argument("--into", metavar="PACK.basalt", help="with --dspark, --dfly, --drafter or --dmtp: add it to this pack, whose other sections stay as they are")
     ap.add_argument("--undo-dir", metavar="DIR", help="with --into: a new directory for what --roll-back restores")
     ap.add_argument("--roll-back", action="store_true", help="with --into and --undo-dir: restore the pack as it was")
+    ap.add_argument("--legacy-pack", action="store_true",
+                    help="with --into PACK --undo-dir DIR: upgrade an older pack's GGUF dense projections to Q8_0 (or "
+                         "refuse if unconvertible); see tools/convert/legacy_pack.py")
     ap.add_argument("--out", help="the .basalt file to write")
     ap.add_argument("--max-part-gb", type=float, default=480, metavar="GB",
                     help="largest file of a pack, in GB of 10^9 bytes (default 480; Hugging Face takes 500): a pack over it "
@@ -604,6 +642,8 @@ def main():
     ap.add_argument("--name")
     ap.add_argument("--compat-bf16", action="store_true",
                     help="convert small projections stored in another form to BF16 (rounds)")
+    ap.add_argument("--ignore-meta", action="append", default=[], metavar="PREFIX",
+                    help="ignore GGUF metadata keys under PREFIX with a warning (repeatable; e.g. wisp)")
     ap.add_argument("--no-vision", action="store_true")
     ap.add_argument("--expert-stats", metavar="STATS.npz",
                     help="round each routed expert to NVFP4 against its inputs' statistics (tools/convert/"
@@ -751,9 +791,9 @@ def main():
             ap.error("--dense-i8 with --into takes both, --checkpoint and --undo-dir")
         add_dense_i8(a)
         return
-    if a.into or a.roll_back or a.undo_dir:
-        if not a.into or not a.undo_dir or bool(a.dspark) + bool(a.dfly) + bool(a.drafter) + bool(a.dmtp) + a.roll_back != 1 or a.out or a.gguf or a.sections_from or a.checkpoint or a.requant_dense_q6k or a.dflash2:
-            ap.error("--into takes --undo-dir and one of --dspark, --dfly, --drafter, --dmtp or --roll-back, and nothing else")
+    if a.into or a.roll_back or a.undo_dir or a.legacy_pack:
+        if not a.into or not a.undo_dir or bool(a.dspark) + bool(a.dfly) + bool(a.drafter) + bool(a.dmtp) + bool(a.legacy_pack) + a.roll_back != 1 or a.out or a.gguf or a.sections_from or a.checkpoint or a.requant_dense_q6k or a.dflash2:
+            ap.error("--into takes --undo-dir and one of --dspark, --dfly, --drafter, --dmtp, --legacy-pack or --roll-back, and nothing else")
         if a.drafter:
             from dflash2_attach import add_dflash2
             add_dflash2(a, source_record)
@@ -763,6 +803,9 @@ def main():
         elif a.dfly:
             from dfly_attach import add_dfly
             add_dfly(a, source_record)
+        elif a.legacy_pack:
+            from legacy_pack import add_legacy_pack
+            add_legacy_pack(a, die)
         else:
             add_dspark(a)
         return

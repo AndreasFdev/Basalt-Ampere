@@ -120,15 +120,22 @@ def check_split(files) -> None:
 class SourceModel:
     """All shards of one model: name -> (GGUFFile, TensorInfo, shard path), in file order."""
 
-    def __init__(self, paths, described=frozenset(), size_of=None):
+    def __init__(self, paths, described=frozenset(), size_of=None, ignore_meta=()):
         """`described`: tensors whose shard may stop after its header; their names land in `short`.
             `size_of(name, tensor)`: the bytes the tensor occupies (default: the GGUF block geometry), which for an
-            Engram table of type 43 (264 bytes a 256-value row) is not what the geometry says."""
+            Engram table of type 43 (264 bytes a 256-value row) is not what the geometry says.
+            `ignore_meta`: metadata key prefixes (e.g. 'wisp') to skip with a warning instead of refusing."""
         self.paths = [pathlib.Path(p) for p in paths]
         self.files = [GGUFFile(p) for p in self.paths]
         self.sizes = [p.stat().st_size for p in self.paths]
         check_split(self.files)
         arch_name = self.files[0].metadata.get("general.architecture")
+        ignored_prefixes = {
+            part.strip().rstrip(".")
+            for raw in (ignore_meta or ())
+            for part in str(raw).split(",")
+            if part.strip().rstrip(".")
+        }
         arch = for_architecture(arch_name)
         allowed_prefixes = STANDARD_META_PREFIXES | {arch.name} | \
             ({name for name, registered in REGISTRY.items() if registered is arch}) | \
@@ -140,7 +147,7 @@ class SourceModel:
             unknown_prefixes = set()
             for key in g.metadata:
                 prefix = key.split(".", 1)[0]
-                if prefix in allowed_prefixes:
+                if prefix in allowed_prefixes or prefix in ignored_prefixes:
                     continue
                 if prefix in foreign_arch_prefixes or prefix in UNSUPPORTED_META_PREFIXES:
                     unknown_keys.append(key)
@@ -154,6 +161,10 @@ class SourceModel:
                 warnings.warn(f"{p.name}: unrecognized GGUF metadata prefix {prefix!r} is preserved in gguf_kv "
                               "but is not interpreted by the converter", UserWarning, stacklevel=2)
                 warned_meta_prefixes.add(prefix)
+            ignored_keys = sorted(k for k in g.metadata if k.split(".", 1)[0] in ignored_prefixes and k.split(".", 1)[0] not in allowed_prefixes)
+            if ignored_keys:
+                shown = ", ".join(ignored_keys[:4]) + (f", and {len(ignored_keys) - 4} more" if len(ignored_keys) > 4 else "")
+                print(f"warning: {p.name}: ignoring GGUF metadata ({shown})", flush=True)
         self.size_of = size_of or (lambda name, t: t.expected_bytes())
         self._maps: dict[pathlib.Path, np.ndarray] = {}
         self.where: dict[str, tuple] = {}
@@ -281,6 +292,22 @@ def _sha256_array(arr: np.ndarray) -> str:
     return h.hexdigest()
 
 
+def q8_0_tensor(raw: np.ndarray, type_name: str) -> tuple[bytes, dict]:
+    """Round a float dense projection tensor to GGUF Q8_0 blocks (blocks of 32, fp16 d = amax / 127)."""
+    values = _dequantize(raw, type_name)
+    if not np.isfinite(values).all():
+        raise ValueError("cannot convert non-finite weights to Q8_0")
+    data = q8_0(values)
+    rec = {
+        "src_type": type_name,
+        "dst_type": "Q8_0",
+        "method": f"{type_name.lower()}->q8_0 (--compat-bf16)",
+        "exact": False,
+        "source_sha256": _sha256_array(raw),
+    }
+    return data, rec
+
+
 class Dense:
     """The `dense` section: `plan` validates every tensor first, `chunks` streams the pool and fills `rows` and `records`,
         `index_text` is the `dense.index`."""
@@ -299,8 +326,11 @@ class Dense:
             if is_expert(name) or name in arch.not_in_dense or (only is not None and not only(name)):
                 continue
             form = arch.form_of(name)
-            # quantized tensors are served from the source unless the pool needs them dequantized (--compat-bf16)
-            native = t.type_name not in FLOAT and arch.native(name, t.type_name)
+            # quantized tensors are served from the source unless the pool needs them dequantized (--compat-bf16);
+            # float dense projections on architectures that only read quantized projections are rounded to Q8_0 under --compat-bf16
+            native = (t.type_name not in FLOAT and arch.native(name, t.type_name)) or (
+                compat_bf16 and arch.needs_q8_proj(name, t.type_name, t.shape)
+            )
             # a row gives the first dimension and the rest flattened; meta.tensors has a served tensor's own shape
             if t.type_name not in FLOAT and not native and not compat_bf16:
                 problems.append(f"{name} is {t.type_name}, but the engine requires {form}; use --compat-bf16")
