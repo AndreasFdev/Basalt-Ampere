@@ -15,6 +15,7 @@ namespace basalt::kernels {
 namespace {
 // ---------------------------------------------------------------- primitives
 __device__ __forceinline__ unsigned smem_u32(const void* p) { return (unsigned) __cvta_generic_to_shared(p); }
+#if BASALT_CUDA_CC >= 90
 __device__ __forceinline__ void mbar_init(uint64_t* bar, unsigned count) {
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;" ::"r"(smem_u32(bar)), "r"(count) : "memory");
     asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
@@ -59,6 +60,7 @@ __device__ __forceinline__ void prefetch_l2(const void* p, size_t bytes) {   // 
         asm volatile("cp.async.bulk.prefetch.L2.global [%0], %1;" ::"l"(c + o), "r"(sz) : "memory");
     }
 }
+#endif  // BASALT_CUDA_CC >= 90
 // DBG: the bench's phase times (a separate instantiation of the kernel); otherwise no code at all
 template <bool DBG>
 __device__ __forceinline__ void stamp(unsigned long long* dbg, int b, int i, int tid) {
@@ -274,6 +276,7 @@ __device__ __forceinline__ CnRows cn_rows(const HcFusedArgs& a, int d) {
 // bars[w], its scales at CN_SWT per warp; warps past the rows arrive alone.  False: no rows (no w_inject), the barriers
 // untouched.
 // dw (non-null, the int8-row form's w_down rows): the rows' scales into dw[0..nrows), read before the dependency wait
+#if BASALT_CUDA_CC >= 90
 __device__ bool cn_issue(const HcFusedArgs& a, int d, int tid, char* smem, uint64_t* bars, const CUtensorMap* tm,
                          float* dw = nullptr) {
     const CnRows w = cn_rows(a, d);
@@ -296,6 +299,7 @@ __device__ bool cn_issue(const HcFusedArgs& a, int d, int tid, char* smem, uint6
     }
     return true;
 }
+#endif
 // x of the half-stream for every token into shared memory as two planes per token ([T][2][CN_W / 8] float4: floats 0-3,
 // then 4-7 of each chunk of eight); with `ss`, the half-stream's sum of R'^2 per token (thread order, then the warps in
 // order) into cns.
@@ -387,6 +391,7 @@ __device__ void cn_x(const HcFusedArgs& a, int hs, int tid, char* smem, float* p
 }
 // Warp w: rows 4 w .. 4 w + 3 against every token, lane L taking chunks L + 32 q, q ascending (one scale per chunk's dot
 // product); the sums of all (row, token) pairs reduced 16 at a time.
+#if BASALT_CUDA_CC >= 90
 template <int T>
 __device__ void cn_dot(const CnRows& w, int tid, const char* smem, uint64_t* bars, unsigned ph, float* cnp) {
     const int warp = tid >> 5, lane = tid & 31;
@@ -430,5 +435,6 @@ __device__ void cn_dot(const CnRows& w, int tid, const char* smem, uint64_t* bar
         }
     }
 }
+#endif
 }  // namespace
 }  // namespace basalt::kernels

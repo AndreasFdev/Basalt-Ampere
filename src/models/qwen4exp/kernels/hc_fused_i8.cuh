@@ -16,6 +16,7 @@
 
 namespace basalt::kernels {
 namespace {
+#if BASALT_CUDA_CC >= 90
 // ---- the int8-row form (HcFusedArgs::i8_down / i8_up)
 // cn_dot in the int8-row form: warp w's rows 4 w .. 4 w + 3 (codes in shared memory, row scales from global memory)
 // against every token's q8_1 x. Lane (h, r, c) = (lane / 16, lane / 4 % 4, lane % 4) runs chain c (blocks c, c + 4, ..)
@@ -532,6 +533,7 @@ __device__ __noinline__ void hc_top10_item(const float* logits, int32_t* ids, fl
                                            unsigned tag) {
     hc_top10<DBG>(logits, ids, weights, lane, cand, dbg, b, tg, tag);
 }
+#endif  // BASALT_CUDA_CC >= 90
 
 }  // namespace
 }  // namespace basalt::kernels

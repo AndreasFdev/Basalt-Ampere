@@ -13,6 +13,7 @@
 
 namespace basalt::kernels {
 namespace {
+#if BASALT_CUDA_CC >= 90
 // ---------------------------------------------------------------- the kernel
 // The read is a queue of work items in dependency order: the down items, the up slices, the router rows, the top-10.
 // A CTA claims one item at a time (in claim order) and waits only on items before its own, all of them claimed by
@@ -229,6 +230,7 @@ constexpr KernelFn kKernels[2][2][MAXT] = {
       hc_fused_kernel<5, false, true>, hc_fused_kernel<6, false, true>, hc_fused_kernel<7, false, true>, hc_fused_kernel<8, false, true>},
      {hc_fused_kernel<1, true, true>, hc_fused_kernel<2, true, true>, hc_fused_kernel<3, true, true>, hc_fused_kernel<4, true, true>,
       hc_fused_kernel<5, true, true>, hc_fused_kernel<6, true, true>, hc_fused_kernel<7, true, true>, hc_fused_kernel<8, true, true>}}};
+#endif  // BASALT_CUDA_CC >= 90
 
 unsigned long long* g_dbg = nullptr;
 int g_slot = 0;

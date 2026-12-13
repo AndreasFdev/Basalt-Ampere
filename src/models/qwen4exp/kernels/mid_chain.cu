@@ -82,6 +82,7 @@ __device__ __forceinline__ void m_tile(const MP& p, const MPerm& L, int tile, co
     if (tile < P_NTQ) { src = L.lwq + (size_t) tile * L.geo.tbq; bytes = L.geo.tbq; type = L.geo.tq; y = p.qkv; n_out = P_NQ; row0 = tile * 16; }
     else { const int t = tile - P_NTQ; src = L.lwz + (size_t) t * L.geo.tbz; bytes = L.geo.tbz; type = L.geo.tz; y = p.z; n_out = P_NZ; row0 = t * 16; }
 }
+#if BASALT_CUDA_CC >= 90
 // tile k of this CTA (k < ns: issued at the start) into slot k % ns
 __device__ __forceinline__ void m_fill(const MP& p, MPerm& P, const PSplit& ps, int k, char* sm) {
     const uint8_t* s; int by, ty, no, r0; float* y;
@@ -90,6 +91,7 @@ __device__ __forceinline__ void m_fill(const MP& p, MPerm& P, const PSplit& ps, 
     mbar_expect_tx(&P.slot[sl], by);
     bulk_w2s(sm + (size_t) sl * P.geo.slotb, s, by, &P.slot[sl]);
 }
+#endif
 
 __device__ __forceinline__ void stamp_at(const MP& p, int b, int pt) {
     unsigned long long t;
@@ -714,6 +716,7 @@ void MID_FN(mid_chain)(const MidChainArgs& a, void* stream) {
         basalt::log::error("basalt", "mid_chain: unsupported arguments or device");
         std::exit(1);
     }
+#if BASALT_CUDA_CC >= 90
     MP p{};
     p.geo = make_geo(a.type_q, a.type_z, a.type_o, o_rc(a.T));
     p.T = a.T;
@@ -749,6 +752,9 @@ void MID_FN(mid_chain)(const MidChainArgs& a, void* stream) {
         basalt::log::error("basalt", "mid_chain: %s", cudaGetErrorString(e));
         std::exit(1);
     }
+#else
+    (void) stream;
+#endif
 }
 
 }  // namespace basalt::kernels
