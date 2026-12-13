@@ -166,19 +166,19 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
                     vram_ += vbytes + (uint64_t) mtp_n_expert_ * sizeof(unsigned long long);
                     ram_backed = true;
                 } else {
-                    cudaGetLastError();
                     if (experts_) { cudaFree(experts_); experts_ = nullptr; }
                     if (expert_ptrs_) { cudaFree(expert_ptrs_); expert_ptrs_ = nullptr; }
-                    if (h_ehits_) { cudaFreeHost(h_ehits_); h_ehits_ = m_ehits_ = nullptr; }
+                    if (h_ehits_) { cudaFreeHost(h_ehits_); h_ehits_ = nullptr; m_ehits_ = nullptr; }
                     cudaFreeHost(h_ptr);
+                    cudaGetLastError();
                 }
             } else {
-                cudaGetLastError();
                 if (h_ptr) cudaFreeHost(h_ptr);
+                cudaGetLastError();
             }
         }
         if (!ram_backed) {
-            if (cudaMalloc((void**) &experts_, bytes) != cudaSuccess) { err = "mtp: the 512 experts do not fit in VRAM"; return false; }
+            if (cudaMalloc((void**) &experts_, bytes) != cudaSuccess) { err = "mtp: the draft layer's experts do not fit in VRAM"; return false; }
             LoadItem it;
             it.file = plan.file(files.experts.path);
             it.off = files.experts.offset;

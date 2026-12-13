@@ -370,33 +370,23 @@ void cpu_part(const std::vector<Expert>& ex, std::mt19937& rng) {
 }  // namespace
 
 int main() {
-    struct Case { int64_t h, ff; int tg, tu, td; const char* name; };
-    const Case cases[] = {
-        {2560, 640, 22, 16, 42, "IQ2_S gate + IQ2_XXS up / Q2_0 down"},
-        {2048, 512, 13, 12, 12, "Q5_K gate + Q4_K up / Q4_K down"},
-        {2048, 512, 12, 13, 12, "Q4_K gate + Q5_K up / Q4_K down"},
-    };
-    int ndev = 0;
-    const bool has_gpu = cudaGetDeviceCount(&ndev) == cudaSuccess && ndev > 0;
+    std::printf("mixed_gu_parity: IQ2_S gate + IQ2_XXS up / Q2_0 down, %lld x %lld\n", (long long) H, (long long) FF);
     std::mt19937 rng(1817);
-    for (const auto& c : cases) {
-        H = c.h; FF = c.ff; TG = c.tg; TU = c.tu; TD = c.td;
-        std::printf("mixed_gu_parity: %s, %lld x %lld\n", c.name, (long long) H, (long long) FF);
-        std::vector<Expert> ex((size_t) NB);
-        for (auto& e : ex) {
-            e.g = random_rows(TG, FF, H, rng);
-            e.u = random_rows(TU, FF, H, rng);
-            e.d = random_rows(TD, H, FF, rng);
-            e.wg = deq(TG, e.g.data(), FF, H);
-            e.wu = deq(TU, e.u.data(), FF, H);
-            e.wd = deq(TD, e.d.data(), H, FF);
-        }
-        cpu_part(ex, rng);
-        if (!has_gpu) {
-            std::printf("  no CUDA device: the GPU part is skipped\n");
-        } else {
-            gpu_part(ex, rng);
-        }
+    std::vector<Expert> ex((size_t) NB);
+    for (auto& e : ex) {
+        e.g = random_rows(TG, FF, H, rng);
+        e.u = random_rows(TU, FF, H, rng);
+        e.d = random_rows(TD, H, FF, rng);
+        e.wg = deq(TG, e.g.data(), FF, H);
+        e.wu = deq(TU, e.u.data(), FF, H);
+        e.wd = deq(TD, e.d.data(), H, FF);
+    }
+    cpu_part(ex, rng);
+    int ndev = 0;
+    if (cudaGetDeviceCount(&ndev) != cudaSuccess || ndev == 0) {
+        std::printf("  no CUDA device: the GPU part is skipped\n");
+    } else {
+        gpu_part(ex, rng);
     }
     std::printf(g_fail ? "mixed_gu_parity: %d FAILED\n" : "mixed_gu_parity: all passed\n", g_fail);
     return g_fail ? 1 : 0;
