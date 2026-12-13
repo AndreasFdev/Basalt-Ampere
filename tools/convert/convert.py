@@ -1098,7 +1098,7 @@ def convert(a) -> None:
             experts = S.Experts(model) if any(n.endswith("_exps.weight") for n in model.where) else None
         if a.mtp_source:
             n_embd = int(kv.get(f"{arch.name}.embedding_length") or 0)
-            if n_embd != S.MTP_H:
+            if n_embd and n_embd != S.MTP_H:
                 raise S.ConvertError(
                     f"--mtp-source provides a {S.MTP_H}-wide Flash-Next MTP draft layer, but this {arch.name} model "
                     f"has embedding_length={n_embd}; use DFlash2 (--dflash2 / --sections-from) instead"
