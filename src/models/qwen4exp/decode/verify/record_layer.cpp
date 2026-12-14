@@ -152,7 +152,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
     const bool read_q8 = dec_hc && hc_fused_q8_rows_ok();
     const WeightRef* w_router = v.get("ffn_gate_inp.weight");
     const bool router_multi = w_router != nullptr && native_router_supported(NE, K);
-    const bool router_hc = router_multi && NE == 512 && K == 10;   // the fused hc read's router is built for 512 experts, 10 picks
+    const bool router_hc = dec_hc_ffn && router_multi && NE == 512 && K == 10;   // the fused hc read's router is built for 512 experts, 10 picks
     // the GDN mixer split by key head: the layer's q8_1 rows and a doorbell for the peer's key heads; in a batch
     // window CUDA0 runs the whole layer and the doorbell only passes
     const bool gs_ring = dm && v_.gs_nk0_ > 0 && !is_qsa_layer(g, l);
@@ -204,7 +204,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
         const bool after_tiles = l > v_.lb_ && !dm && v_.ar_on() && v_.tile_layer(l - 1) && !cvec().covers(l - 1);
         const bool after_kernel = pdl && (dm || after_tiles) && dec_hc && l > v_.lb_ && !(l == 1 && ple_on);
         PdlScope ps(pdl, !after_kernel);
-        if (dec_hc_ffn) {
+        if (dec_hc) {
             HcFusedArgs h = hc_args(0, pending, v_.inj2_, v_.inj_);
             if (read_q8) h.xq = v_.xq_;
             if (comb_def) {   // the previous layer's combine, formed where its write is read
@@ -299,7 +299,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
     ring_fork = pk_ring;
     // the read writes the q8_1 rows, post's gate/up launch plans CUDA0's share
     glue_on = false;
-    if (pk_ring && v_.dm_->ptab0 != nullptr && dec_hc_ffn && router_hc && hc_fused_q8_rows_ok() && n <= kVerifySegMaxT) {   // (the read's published counts are one tile's)
+    if (pk_ring && v_.dm_->ptab0 != nullptr && dec_hc && router_hc && hc_fused_q8_rows_ok() && n <= kVerifySegMaxT) {   // (the read's published counts are one tile's)
         const auto& f = basalt::kernels::cpu::expert_layout().fmt[(size_t) l];
         glue_on = v_.dm_->vram < 0 && v_.tile_type(l) == 0 && dec_moe_glue_ok(native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff, 0.0f, f.up_type));
         if (!glue_on && f.gu_act != basalt::kernels::cpu::kNativeActF32)   // float-row layers have no glue by design
@@ -311,7 +311,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
     sh_read = glue_on && w_gi != nullptr && w_gi->bytes == (uint64_t) N * 2 && ((uintptr_t) w_gi->data & 15u) == 0;
     {
         PdlScope ps(pdl);   // after the out projection's kernel
-        if (dec_hc_ffn) {
+        if (dec_hc) {
             HcFusedArgs h = hc_args(1, true, v_.inj_, v_.inj2_);
             // the router's launch follows (PDL, its blocks wait for the read): its blocks start with the read
             if (pdl && !router_hc && router_multi && !g.dense()) h.next_early = true;
