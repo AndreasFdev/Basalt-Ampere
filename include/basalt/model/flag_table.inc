@@ -1,5 +1,5 @@
 // Written by tools/flags/gen.py from data/flags.toml: edit the table and run it again.
-// table sha256 0c4a1b07b35fe4053361e4bb6d47675e693e82b5e46737263f3ebb67ece25060
+// table sha256 c1d8879aa35d078966a551f111fb8e44e094d0231f67a69150c7dfa4f013de98
 // models sha256 ddf978cf5d9b0b167416fe91f83a875e193b79a6912acdb76b4f195db56ed846
 //
 // BASALT_FLAG(id, name, kind, common, eq, models, min_models, min, choices, error, area)
@@ -117,6 +117,7 @@ BASALT_FLAG(prompt_cache_every, "--prompt-cache-every", I64, false, false, 0x1, 
 BASALT_FLAG(prompt_cache_root, "--prompt-cache-root", I64, true, false, 0x0, 0x3ff, 0, "", "", "basalt")
 BASALT_FLAG(ram_reserve_mib, "--ram-reserve-mib", CountMib, true, false, 0x0, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(relaxed_drafting, "--relaxed-drafting", Custom, false, false, 0x1, 0x0, 0, "", "", "basalt")
+BASALT_FLAG(release_vram_commit, "--release-vram-commit", Switch, false, false, 0x1, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(reproducible, "--reproducible", Switch, true, false, 0x0, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(resident_budget_gib, "--resident-budget-gib", Custom, true, false, 0x0, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(resident_cpu_experts, "--resident-cpu-experts", Switch, false, false, 0x1, 0x0, 0, "", "", "basalt")
