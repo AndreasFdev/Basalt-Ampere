@@ -257,8 +257,10 @@ public:
                    const float* x, float* out, void* stream, std::string& err);
     Staging staging() const { return expert_staging(m_); }
     core::ExpertTier::Reserve tier_reserve() const { return m_.tier_reserve(card_); }
+    bool ensure_staging(std::string& err);
     bool ensure_tier(std::string& err);
 
+    bool prepare_tier_staging(std::string& err) override { return ensure_staging(err); }
     core::ExpertTier* expert_tier(std::string& err) override { return ensure_tier(err) ? tier_.get() : nullptr; }
     void stage_rows(int T, const float* x, void* stream) override;
 
