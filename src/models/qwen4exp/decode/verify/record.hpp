@@ -61,8 +61,8 @@ struct Verifier::WindowRecorder {
     const bool dec_hc = kernels::hc_fused_supported() && !g.dense() &&
                         (basalt::models::qwen4exp::shape_is_flash() ||
                          basalt::models::qwen4exp::shape_index() == basalt::models::qwen4exp::kA3bShape);
-    // on sm_89 (no PDL), fusing the FFN read + router on 512-expert Flash-Next delays shared_expert fork; on
-    // 256-expert Qwen4-35B-A3B the FFN read has no fused router so shared_expert still forks immediately after it.
+    // on sm_89 (no PDL), fusing the router (+ glue) into the FFN read on 512-expert Flash-Next delays
+    // shared_expert fork; both HC reads remain fused under dec_hc, while dec_hc_ffn gates only the fused router.
     const bool dec_hc_ffn = dec_hc && [] (int64_t ne) {
         if (const char* e = std::getenv("BASALT_HC_FFN")) return e[0] != '0';
         return (BASALT_CUDA_CC >= 90) || (ne != 512);
