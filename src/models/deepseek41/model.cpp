@@ -792,12 +792,19 @@ model::Result DsModel::plan(const model::LoadRequest& req, core::LoadPlan& reads
         r = {model::Status::Error, "deepseek41: cannot query the free device memory: " + why};
         return false;
     };
+    const model::ModelSession* first_s = r.ok() && !sessions.empty() ? sessions.front().get() : nullptr;
     for (int c = 0; r.ok() && c < cards(); ++c) {
         uint64_t free_b = 0;
         if (!card_free(c, free_b)) break;
-        const uint64_t keep = ((uint64_t) tiers_.vram_reserve_mib << 20) +
-                              prefillp::chunk_bytes(prompt_dims(), prefillp::kGridChunk, prefillp::kGridChunk) + prefillp::kMargin;
-        kv_pool_[(size_t) c].pool.set_budget(free_b > keep ? free_b - keep : 0);
+        const uint64_t need = first_s ? first_s->kv_floor_bytes(c, context()) : context_bytes(c);
+        uint64_t budget = 0;
+        for (int ch = prefillp::kGridChunk; ch >= prefillp::kMinChunk; ch /= 2) {
+            const uint64_t keep = ((uint64_t) tiers_.vram_reserve_mib << 20) +
+                                  prefillp::chunk_bytes(prompt_dims(), ch, ch) + prefillp::kMargin;
+            budget = free_b > keep ? free_b - keep : 0;
+            if (budget >= need) break;
+        }
+        kv_pool_[(size_t) c].pool.set_budget(budget);
     }
     // --kv-pool full|N: each card's floor is held now, before the expert tier takes what the card has left
     // (a floor that does not fit is refused once the slots are made, with the count of tokens every card fits)
