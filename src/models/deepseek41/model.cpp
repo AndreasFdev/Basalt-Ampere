@@ -792,11 +792,10 @@ model::Result DsModel::plan(const model::LoadRequest& req, core::LoadPlan& reads
         r = {model::Status::Error, "deepseek41: cannot query the free device memory: " + why};
         return false;
     };
-    const model::ModelSession* first_s = r.ok() && !sessions.empty() ? sessions.front().get() : nullptr;
     for (int c = 0; r.ok() && c < cards(); ++c) {
         uint64_t free_b = 0;
         if (!card_free(c, free_b)) break;
-        const uint64_t need = first_s ? first_s->kv_floor_bytes(c, context()) : context_bytes(c);
+        const uint64_t need = kv_floor_shape(c).plan.conv(context());
         uint64_t budget = 0;
         for (int ch = prefillp::kGridChunk; ch >= prefillp::kMinChunk; ch /= 2) {
             const uint64_t keep = ((uint64_t) tiers_.vram_reserve_mib << 20) +
