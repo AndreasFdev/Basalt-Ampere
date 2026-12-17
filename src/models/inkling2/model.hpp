@@ -335,6 +335,8 @@ private:
     std::vector<Range> ranges_;
     std::vector<unsigned long long> staging_;   ///< granule-sized pieces (the driver maps whole allocations only)
     uint8_t* spill_host_ = nullptr;
+    void* spill_map_base_ = nullptr;
+    uint64_t spill_map_bytes_ = 0;
     std::vector<uint8_t*> spill_arena_;   ///< [layer] the layer's pinned arena (spill_host_ + its offset, null without a spill)
     // the elastic spill: the RAM experts the most routed first, each one's card copy (null: none)
     bool has_spill_ = false;
