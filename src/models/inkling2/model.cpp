@@ -159,7 +159,10 @@ InklingModel::~InklingModel() {
     if (loan_addr_) cudaFreeHost(loan_addr_);
     release_expert_ranges();
     for (unsigned long long h : staging_) core::vmm::release(h);
-    if (spill_host_) cudaFreeHost(spill_host_);
+    if (spill_host_) {
+        if (spill_map_base_) platform::free_region(spill_map_base_, spill_map_bytes_);
+        else cudaFreeHost(spill_host_);
+    }
     if (embd_host_) cudaFreeHost(embd_host_);
     if (fd_ >= 0) platform::close_fd(fd_);
 }
