@@ -287,6 +287,11 @@ and unloads at ten minutes of uninterrupted inactivity, even if sleep succeeded.
 A RAM refusal leaves the unload timer running. After unload, the next request
 reloads the pack from storage. In-memory conversations can be lost.
 
+If the server warns that the model stays awake, add the reported GPU state size to the 8 GiB reserve
+to see how much free RAM sleep needs. On an SSD, a model such as Qwen4 running with `--ple-io ram`
+can free space for sleep by switching to `--ple-io direct` (the default). Reading the n-gram table
+from the SSD can slow decode.
+
 With several models, [`--model-cache-mib`](configuration/models.md#parking-models-in-ram) keeps a model the router switches away from asleep in RAM in the same way, so its next turn wakes it instead of loading it.
 
 ### External GPU ownership: `POST /sleep` and `POST /wake`
