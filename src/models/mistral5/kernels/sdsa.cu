@@ -3,7 +3,7 @@
 // its bits do not depend on the rows beside it.
 #include "basalt/models/mistral5/kernels.hpp"
 #include "basalt/kernels/pdl.hpp"
-#include "basalt/kernels/mma_e4m3.cuh"
+#include "../../../kernels/cuda/mx_mma.cuh"
 #include "sdsa_attend.cuh"
 #include "sdsa_topk.cuh"
 
@@ -164,7 +164,11 @@ __device__ __forceinline__ void mma_e4m3(float (&c)[4], const uint32_t (&a)[4], 
                    "h"(z));
 }
 #else
-using kernels::mma_e4m3;
+__device__ __forceinline__ void mma_e4m3(float (&c)[4], const uint32_t (&a)[4], uint32_t b0, uint32_t b1) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    bk::mxmma::mma_e4m3_f32(c, a, b0, b1);
+#endif
+}
 #endif
 
 // ---- indexer scores ---------------------------------------------------------------------------------------------------

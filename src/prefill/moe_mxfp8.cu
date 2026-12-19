@@ -2,6 +2,7 @@
 #include "basalt/prefill/moe_mxfp8.hpp"
 
 #include "basalt/kernels/mma_e4m3.cuh"
+#include "../kernels/cuda/mx_mma.cuh"
 #include <cuda_fp16.h>
 #include <cuda_fp8.h>
 #include <cuda_runtime.h>
@@ -470,7 +471,10 @@ __global__ __launch_bounds__(kThreads, 1) void gemm_kernel(const GemmArgs a) {
 #pragma unroll
                     for (int mt = 0; mt < 4; ++mt) {
                         float d[4] = {};
-                        kernels::mma_e4m3(d, af[mt], b0, b1);
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+                        if constexpr (W4) kernels::mxmma::mma_e4m3_f32(d, af[mt], b0, b1);
+                        else kernels::mma_e4m3(d, af[mt], b0, b1);
+#endif
                         acc[mt][r][0] = fmaf(d[0], fa0[mt] * fb0, acc[mt][r][0]);
                         acc[mt][r][1] = fmaf(d[1], fa0[mt] * fb1, acc[mt][r][1]);
                         acc[mt][r][2] = fmaf(d[2], fa1[mt] * fb0, acc[mt][r][2]);
