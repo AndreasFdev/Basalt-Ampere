@@ -1,6 +1,7 @@
 // src/prefill/moe_mxfp8.cu - see include/basalt/prefill/moe_mxfp8.hpp.
 #include "basalt/prefill/moe_mxfp8.hpp"
 
+#include "basalt/kernels/mma_e4m3.cuh"
 #include <cuda_fp16.h>
 #include <cuda_fp8.h>
 #include <cuda_runtime.h>
@@ -94,11 +95,6 @@ __device__ __forceinline__ uint32_t e2m1_e4m3x4(uint32_t x) {
 __device__ __forceinline__ float ue8m0_f(unsigned u) {
     if (u == 0xFFu) return 0.0f;
     return u == 0u ? __uint_as_float(0x00400000u) : __uint_as_float(u << 23);
-}
-__device__ __forceinline__ void mma_e4m3_ada(float (&d)[4], const unsigned* a, unsigned b0, unsigned b1) {
-    asm volatile("mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
-                 : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
-                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
 #endif
 
@@ -474,7 +470,7 @@ __global__ __launch_bounds__(kThreads, 1) void gemm_kernel(const GemmArgs a) {
 #pragma unroll
                     for (int mt = 0; mt < 4; ++mt) {
                         float d[4] = {};
-                        mma_e4m3_ada(d, af[mt], b0, b1);
+                        kernels::mma_e4m3(d, af[mt], b0, b1);
                         acc[mt][r][0] = fmaf(d[0], fa0[mt] * fb0, acc[mt][r][0]);
                         acc[mt][r][1] = fmaf(d[1], fa0[mt] * fb1, acc[mt][r][1]);
                         acc[mt][r][2] = fmaf(d[2], fa1[mt] * fb0, acc[mt][r][2]);
