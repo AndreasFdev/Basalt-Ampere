@@ -178,8 +178,8 @@ int bench() {
 }  // namespace
 
 int main(int argc, char** argv) {
-#if BASALT_CUDA_CC < 89
-    std::printf("qwen4_mx8_prefill_parity: the MXFP8 prefill path requires sm_89 or higher; skipped\n");
+#if BASALT_CUDA_CC < 86
+    std::printf("qwen4_mx8_prefill_parity: the MXFP8 prefill path requires sm_86 or higher; skipped\n");
     return 77;
 #endif
     int ndev = 0;
@@ -253,6 +253,7 @@ int main(int argc, char** argv) {
 
     // gate/up + SwiGLU (the kernel's sigmoid is a fast form: 1e-3 of the row's largest |h|)
     double hmax = 0, herr = 0;
+    int h_nonfinite = 0;
     for (int j = 0; j < n; ++j) {
         const uint8_t* w = hw.data() + (size_t) j * (kBlob + gap) + (j % 2) * 16;
         for (int r = bounds[j]; r < bounds[j + 1]; r += 3) {
@@ -262,13 +263,19 @@ int main(int argc, char** argv) {
                 const double u = dot(&xa[(size_t) tk * H], &xa[soff(tokens, H) + (size_t) tk * (H / 32)],
                                      w + (size_t) (F + c) * (H / 128) * 132, H);
                 const double ref = g / (1.0 + std::exp(-g)) * u;
+                const double got = hf[(size_t) r * F + c];
+                if (!std::isfinite(ref) || !std::isfinite(got)) {
+                    ++h_nonfinite;
+                    continue;
+                }
                 hmax = std::max(hmax, std::fabs(ref));
-                herr = std::max(herr, std::fabs(ref - hf[(size_t) r * F + c]));
+                herr = std::max(herr, std::fabs(ref - got));
             }
         }
     }
-    const bool h_ok = herr <= 1e-3 * hmax && std::isfinite(herr);
-    std::printf("  gate_up + SwiGLU (FP32 H) vs double: max abs %.3e, max |ref| %.3e  %s\n", herr, hmax, h_ok ? "ok" : "FAIL");
+    const bool h_ok = herr <= 1e-3 * hmax && std::isfinite(herr) && h_nonfinite == 0;
+    std::printf("  gate_up + SwiGLU (FP32 H) vs double: max abs %.3e, max |ref| %.3e, non-finite %d  %s\n",
+                herr, hmax, h_nonfinite, h_ok ? "ok" : "FAIL");
     fails += !h_ok;
 
     // H planes: the flush's rows are the CPU's rounding of the kernel's H; the others keep the sentinel
@@ -296,7 +303,7 @@ int main(int argc, char** argv) {
     // across blocks, each off by at most one unit in the last place (2^-23 relative, allowing truncating adds), of a
     // running sum no larger than the terms' magnitudes summed. The check is that worst case per output.
     double derr = 0;   // the largest error as a fraction of its bound
-    int dm_touched = 0;
+    int dm_touched = 0, dm_nonfinite = 0;
     uint32_t sentinel;
     std::memset(&sentinel, 0x7F, 4);
     // Ada sm_89's m16n8k32.e4m3 accumulates internally at ~13-bit mantissa (vs Blackwell's full 23-bit FP32).
@@ -311,7 +318,12 @@ int main(int argc, char** argv) {
                 const double ref = dot(&ha[(size_t) r * F], &ha[soff(rows_total, F) + (size_t) r * (F / 32)],
                                        w + (size_t) c * (F / 128) * 132, F, &mag);
                 const double bound = ulp_adds * mag + 1e-30;
-                derr = std::max(derr, std::fabs(ref - dm[(size_t) r * H + c]) / bound);
+                const double got = dm[(size_t) r * H + c];
+                if (!std::isfinite(ref) || !std::isfinite(got) || !std::isfinite(bound)) {
+                    ++dm_nonfinite;
+                    continue;
+                }
+                derr = std::max(derr, std::fabs(ref - got) / bound);
             }
     }
     for (int r = 0; r < rows_total; ++r) {
@@ -320,9 +332,9 @@ int main(int argc, char** argv) {
         std::memcpy(&u, &dm[(size_t) r * H], 4);
         dm_touched += u != sentinel;
     }
-    const bool d_ok = derr <= 1.0 && dm_touched == 0;
-    std::printf("  down (FP32 Dm) vs double: max error %.3f of the FP32 sum bound, rows outside the flush written %d  %s\n",
-                derr, dm_touched,
+    const bool d_ok = derr <= 1.0 && dm_touched == 0 && dm_nonfinite == 0;
+    std::printf("  down (FP32 Dm) vs double: max error %.3f of the FP32 sum bound, rows outside the flush written %d, non-finite %d  %s\n",
+                derr, dm_touched, dm_nonfinite,
                 d_ok ? "ok" : "FAIL");
     fails += !d_ok;
 
