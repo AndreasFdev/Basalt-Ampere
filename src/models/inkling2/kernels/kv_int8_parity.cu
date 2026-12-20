@@ -2,6 +2,7 @@
 // With --bench, also time decode window attention over every cache format at the model's depths. With --reduced, check only
 // a short list of MMA cases and one replayed decode graph (for a race checker).
 #include "kv_int8_parity_common.hpp"
+#include "kv_int8_graph_policy.hpp"
 
 #include "basalt/core/device_copy.hpp"
 #include "prep.cuh"
@@ -442,6 +443,15 @@ static bool check_attention_mma(bool reduced) {
 // The same graph captured with plain launches, which copies nothing early, is the reference: every replay's output must
 // be finite and the same bits. With `tight` the proven bound is the first row's keys, else the serving bucket's.
 static bool check_decode_graph(bool reduced) {
+    int device = 0, major = 0;
+    if (!check_cuda(cudaGetDevice(&device), "graph device") ||
+        !check_cuda(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, device), "graph capability"))
+        return false;
+#if defined(PDL_LAUNCH)
+    constexpr bool compiled_with_pdl = BASALT_CUDA_CC >= 90;
+#else
+    constexpr bool compiled_with_pdl = false;
+#endif
     constexpr int rows = 2, cap = 131072 + ink::kDecodeRows;
     const int replays = reduced ? 4 : 64;
     struct Shape {
@@ -581,7 +591,9 @@ static bool check_decode_graph(bool reduced) {
                     "finite=%d pdl_launches=%ld\n", shape.depth, rows, mma_plan_name(plan),
                     info.stages == 0 ? (info.ping_pong ? "registers-ping-pong" : "registers") : mma_ring_name(info), replays,
                     info.prime_span, identical, (long long) bucket, (long long) fewest, finite, pdl_launches);
-        pass &= identical && finite && pdl_launches > 0 && primed;
+        const bool pdl_ok = basalt::models::inkling2::test::graph_pdl_launches_ok(compiled_with_pdl, major, pdl_launches);
+        if (!pdl_ok) std::fprintf(stderr, "graph PDL launch count is inconsistent with build and device capability\n");
+        pass &= identical && finite && pdl_ok && primed;
     }
     if (stream) cudaStreamDestroy(stream);
     for (void* p : {(void*) dy, (void*) dtaps, (void*) dqs, (void*) drs, (void*) dkr, (void*) dvr, (void*) dtable, (void*) dq,
