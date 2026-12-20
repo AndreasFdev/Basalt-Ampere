@@ -22,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <random>
+#include <type_traits>
 #include <vector>
 
 using namespace basalt::models::inkling2;
@@ -155,10 +156,42 @@ void test_conv2_and_qk_prep() {
     }
     check_close("conv2_pack fp32", host(y_d, (size_t) R * E), ref_pre, 1e-6);
     check_close("conv2_add residual", host(x_d, (size_t) R * E), ref_add, 1e-6);
-    const bool fus_ok = (host(x_d, (size_t) R * E) == host(x2_d, (size_t) R * E)) &&
-                        (host(xn_sep_d, (size_t) R * E) == host(xn_fus_d, (size_t) R * E)) &&
-                        (host(act_sep_d, (size_t) R * E) == host(act_fus_d, (size_t) R * E));
+    const cudaError_t sync_err = cudaDeviceSynchronize();
+    if (sync_err != cudaSuccess)
+        throw std::runtime_error(std::string("conv2 parity synchronize: ") + cudaGetErrorString(sync_err));
+    const auto download = [](const auto* d, size_t n) {
+        using T = std::remove_cv_t<std::remove_pointer_t<decltype(d)>>;
+        std::vector<T> h(n);
+        const cudaError_t err = basalt::core::device_copy(h.data(), d, n * sizeof(T), cudaMemcpyDeviceToHost);
+        if (err != cudaSuccess)
+            throw std::runtime_error(std::string("conv2 parity download: ") + cudaGetErrorString(err));
+        return h;
+    };
+    const auto residual_sep = download(x_d, (size_t) R * E), residual_fus = download(x2_d, (size_t) R * E);
+    const auto norm_sep = download(xn_sep_d, (size_t) R * E), norm_fus = download(xn_fus_d, (size_t) R * E);
+    const auto packed_sep = download(act_sep_d, (size_t) R * E), packed_fus = download(act_fus_d, (size_t) R * E);
+    const bool fus_ok = residual_sep == residual_fus && norm_sep == norm_fus && packed_sep == packed_fus;
     std::printf("  %-44s %s\n", "conv2_add_norm_pack bitwise vs unfused", fus_ok ? "PASS" : "FAIL");
+    if (!fus_ok) {
+        const auto report_float = [](const char* name, const std::vector<float>& separate, const std::vector<float>& fused) {
+            size_t count = 0, first = 0;
+            for (size_t i = 0; i < separate.size(); ++i)
+                if (separate[i] != fused[i]) { if (count++ == 0) first = i; }
+            if (count)
+                std::printf("    %s: %zu/%zu differ; first row=%zu col=%zu unfused=%a fused=%a\n",
+                            name, count, separate.size(), first / E, first % E, (double) separate[first], (double) fused[first]);
+            else std::printf("    %s: equal\n", name);
+        };
+        report_float("residual", residual_sep, residual_fus);
+        report_float("normalized", norm_sep, norm_fus);
+        size_t count = 0, first = 0;
+        for (size_t i = 0; i < packed_sep.size(); ++i)
+            if (packed_sep[i] != packed_fus[i]) { if (count++ == 0) first = i; }
+        if (count)
+            std::printf("    BF16: %zu/%zu differ; first row=%zu col=%zu unfused=0x%04x fused=0x%04x\n",
+                        count, packed_sep.size(), first / E, first % E, (unsigned) packed_sep[first], (unsigned) packed_fus[first]);
+        else std::printf("    BF16: equal\n");
+    }
     if (!fus_ok) ++failures;
 
     const auto got_bf16 = host(act_d, (size_t) R * E);
