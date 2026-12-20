@@ -10,7 +10,7 @@ producer's buffer before the producer is done.
 For every function with an ACQBULK this finds the LDG*.CONSTANT loads reachable from the entry without passing one,
 traces each address back to the kernel parameters it is computed from (p+N: the parameter bytes at offset N; sym: a
 __device__ table) and checks them against tools/pdl_order.allow.  A new kernel, a hoisted load or a changed signature
-fails until it is audited and listed.
+fails until it is audited and listed. A failed disassembly fails the audit.
 
 usage: check_pdl_order.py [--allow FILE] [--cuobjdump PATH] [--jobs N] [--list] PATH...
 PATH: a build directory (its *.cu.o objects) or object/executable files with device code.
@@ -167,8 +167,7 @@ def scan_function(name, lines):
 
 def scan_file(path, cuobjdump):
     """(mangled name, [(address, roots)]) for every PDL function in the file's SASS with loads before its wait."""
-    proc = subprocess.Popen([cuobjdump, '-sass', path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                            errors='replace')
+    proc = subprocess.Popen([cuobjdump, '-sass', path], stdout=subprocess.PIPE, text=True, errors='replace')
     results, name, lines = [], None, []
 
     def flush():
@@ -184,7 +183,9 @@ def scan_file(path, cuobjdump):
         elif name is not None:
             lines.append(line)
     flush()
-    proc.wait()
+    status = proc.wait()
+    if status != 0:
+        raise RuntimeError('%s failed on %s with exit status %d' % (cuobjdump, path, status))
     return results
 
 
@@ -227,12 +228,16 @@ def main():
     if not files:
         print('check_pdl_order: no objects with device code under %s' % ' '.join(a.paths), file=sys.stderr)
         return 1
-    with ProcessPoolExecutor(max_workers=a.jobs) as ex:
-        per_file = list(ex.map(functools.partial(scan_file, cuobjdump=a.cuobjdump), sorted(files)))
+    try:
+        with ProcessPoolExecutor(max_workers=a.jobs) as ex:
+            per_file = list(ex.map(functools.partial(scan_file, cuobjdump=a.cuobjdump), sorted(files)))
+    except (OSError, RuntimeError) as e:
+        print('check_pdl_order: %s' % e, file=sys.stderr)
+        return 1
     funcs = {}
     for res in per_file:
         for name, loads in res:
-            funcs[name] = loads
+            funcs.setdefault(name, []).extend(loads)
     names = sorted(funcs)
     if not names:   # no SASS at all (cuobjdump missing, objects without device code) passes nothing
         print('check_pdl_order: no function with a load before ACQBULK in %d file(s): is %s working?' %

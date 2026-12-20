@@ -108,6 +108,8 @@ if(BUILD_TESTING)
     # no load before a programmatic dependent's grid dependency wait reads more than the audited data: the shared
     # and Qwen4 kernels' SASS against tools/pdl_order.allow (no GPU). PDL requires sm_90 or newer.
     if(BASALT_MODEL_QWEN4EXP)
+      basalt_cpu_test(NAME pdl_order_test COMMAND python3 -m unittest tools.test_check_pdl_order)
+      set_tests_properties(pdl_order_test PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
       if(BASALT_CUDA_CC LESS 90)
         add_test(NAME pdl_order COMMAND sh -c "echo 'SKIP: PDL requires sm_90 or newer'; exit 77")
         set_tests_properties(pdl_order PROPERTIES SKIP_RETURN_CODE 77)
