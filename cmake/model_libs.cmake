@@ -622,6 +622,11 @@ if(BUILD_TESTING)
   target_link_libraries(glm5next_cache_buf_test PRIVATE model_glm5next model_file ${_gpu_runtime_target})
   target_compile_definitions(glm5next_cache_buf_test PRIVATE GLM_SRC_DIR="${CMAKE_SOURCE_DIR}")
   basalt_gpu_test(NAME glm5next_cache_buf COMMAND glm5next_cache_buf_test)
+  set_tests_properties(
+    kda_parity kda_front_parity kda_norm_parity kpool_parity idx_score_parity idx_select_parity
+    mla_sparse_parity cell_expand_parity head_transpose_parity expert_sum_parity
+    glm5next_model_load glm5next_forward glm5next_place glm5next_cache_buf
+    PROPERTIES SKIP_RETURN_CODE 77)
   # what the adapter answers, through the registry and the tool grammar built from it (no GPU)
   add_executable(glm5next_adapter_test tests/models/glm5next/adapter_test.cpp)
   target_include_directories(glm5next_adapter_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
