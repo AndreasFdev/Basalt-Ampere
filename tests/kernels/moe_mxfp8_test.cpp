@@ -117,6 +117,7 @@ int mxfp4_section() {
     ck(cudaMemcpy(hout.data(), dout, hout.size() * 4, cudaMemcpyDeviceToHost), "copy");
     const size_t soff = ((size_t) tokens * C + 15) & ~(size_t) 15;
     double worst = 0.0;
+    int non_finite = 0;
     for (int j = 0; j < n; ++j)
         for (int i = hb[j]; i < hb[j + 1]; ++i)
             for (int r = 0; r < R; ++r) {
@@ -131,6 +132,7 @@ int mxfp4_section() {
                     sum += part * ue8m0_d(ha[soff + (size_t) hids[i] * (C / 32) + b]) * ue8m0_d(wb[b].e);
                 }
                 const double got = hout[(size_t) hdst[i] * R + r];
+                non_finite += !std::isfinite(got);
                 worst = std::max(worst, std::abs(got - sum) / std::max(1.0, std::abs(sum)));
             }
     // one pair alone: expert 2's first row through a one-row plan
@@ -145,7 +147,8 @@ int mxfp4_section() {
     std::vector<float> alone(R);
     ck(cudaMemcpy(alone.data(), dout + (size_t) hdst[hb[2]] * R, R * 4, cudaMemcpyDeviceToHost), "copy");
     const bool same = std::memcmp(alone.data(), hout.data() + (size_t) hdst[hb[2]] * R, R * 4) == 0;
-    std::printf("moe_mxfp8 MXFP4 weights: max_rel=%.3e, a pair alone %s\n", worst, same ? "the same bits" : "DIFFERS");
+    std::printf("moe_mxfp8 MXFP4 weights: max_rel=%.3e, non_finite=%d, a pair alone %s\n",
+                worst, non_finite, same ? "the same bits" : "DIFFERS");
 
     // The squared-ReLU epilogue (cap 2: the clamp bites) into MXFP8 planes of the scattered rows, against the FP32
     // product's rows through the same relu2 and quantizer on the host (the host's tanhf may differ from the card's in
@@ -205,7 +208,7 @@ int mxfp4_section() {
                 (long long) code_off, (long long) n_codes, (long long) code_far, (long long) scale_off_n);
     const bool relu2_ok = code_far == 0 && code_off * 10000 <= n_codes && scale_off_n * 1000 <= (int64_t) pairs * (R / 32);
     for (void* q : {(void*) dw, (void*) dx, (void*) dout, da, (void*) db, (void*) dids, (void*) ddst, (void*) dblk, dh}) cudaFree(q);
-    return worst < 2e-5 && same && relu2_ok ? 0 : 1;
+    return non_finite == 0 && worst < 2e-5 && same && relu2_ok ? 0 : 1;
 }
 
 // The MXFP4 product at Mistral 5 Nano's shapes: 8,192 tokens x 10 experts over 512 experts, up [4096 x 768] and down
@@ -245,8 +248,8 @@ void mxfp4_bench() {
 }  // namespace
 
 int main(int argc, char** argv) {
-#if BASALT_CUDA_CC < 89
-    std::printf("moe_mxfp8_test: the MXFP8 path requires sm_89 or higher; skipped\n");
+#if BASALT_CUDA_CC < 86
+    std::printf("moe_mxfp8_test: the MXFP8 path requires sm_86 or higher; skipped\n");
     return 77;
 #endif
     int ndev = 0;
@@ -450,7 +453,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 #else
-    std::printf("moe_mxfp8 parity (sm_89 FP22): max_h_mag=%.3e, max_down_mag=%.3e, non_finite=%d\n",
+    std::printf("moe_mxfp8 parity (sm_%d): max_h_mag=%.3e, max_down_mag=%.3e, non_finite=%d\n", BASALT_CUDA_CC,
                 max_h_mag, max_d_mag, non_finite);
     if (non_finite > 0 || !std::isfinite(max_h_mag) || !std::isfinite(max_d_mag) || max_h_mag > 2e-3 || max_d_mag > 2e-3) {
         std::printf("FAIL parity!\n");
@@ -461,7 +464,6 @@ int main(int argc, char** argv) {
         std::printf("FAIL MXFP4 weights!\n");
         return 1;
     }
-    mxfp4_bench();
     std::printf("moe_mxfp8_test: PASS\n");
     return 0;
 }

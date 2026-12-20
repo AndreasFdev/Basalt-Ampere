@@ -2,6 +2,7 @@
 #include "basalt/prefill/moe_mxfp8.hpp"
 
 #include "basalt/kernels/mma_e4m3.cuh"
+#include "basalt/kernels/narrow_bf16.cuh"
 #include "../kernels/cuda/mx_mma.cuh"
 #include <cuda_fp16.h>
 #include <cuda_fp8.h>
@@ -49,7 +50,7 @@ void ck(const char* what) {
 
 size_t scale_off(int64_t rows, int64_t cols) { return ((size_t) rows * (size_t) cols + 15) & ~(size_t) 15; }
 
-#if BASALT_CUDA_CC >= 89
+#if BASALT_CUDA_CC >= 86
 __device__ __forceinline__ unsigned smem_addr(const void* p) { return (unsigned) __cvta_generic_to_shared(p); }
 __device__ __forceinline__ void ldsm4(unsigned& r0, unsigned& r1, unsigned& r2, unsigned& r3, unsigned addr) {
     asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];\n"
@@ -470,15 +471,33 @@ __global__ __launch_bounds__(kThreads, 1) void gemm_kernel(const GemmArgs a) {
                     const float fb1 = ue8m0_f((sfb1[r] >> (KS * 8)) & 0xFFu);
 #pragma unroll
                     for (int mt = 0; mt < 4; ++mt) {
+#if BASALT_CUDA_CC >= 89 && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
                         float d[4] = {};
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
                         if constexpr (W4) kernels::mxmma::mma_e4m3_f32(d, af[mt], b0, b1);
                         else kernels::mma_e4m3(d, af[mt], b0, b1);
-#endif
                         acc[mt][r][0] = fmaf(d[0], fa0[mt] * fb0, acc[mt][r][0]);
                         acc[mt][r][1] = fmaf(d[1], fa0[mt] * fb1, acc[mt][r][1]);
                         acc[mt][r][2] = fmaf(d[2], fa1[mt] * fb0, acc[mt][r][2]);
                         acc[mt][r][3] = fmaf(d[3], fa1[mt] * fb1, acc[mt][r][3]);
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+#pragma unroll
+                        for (int kh = 0; kh < 2; ++kh) {
+                            const unsigned lo = af[mt][2 * kh], hi = af[mt][2 * kh + 1];
+                            const unsigned b = kh ? b1 : b0;
+                            const unsigned a16[4] = {kernels::e4m3x2_bf16x2(lo), kernels::e4m3x2_bf16x2(hi),
+                                                     kernels::e4m3x2_bf16x2(lo >> 16),
+                                                     kernels::e4m3x2_bf16x2(hi >> 16)};
+                            const float zero[4] = {}, d0 = fa0[mt] * fb0, d1 = fa0[mt] * fb1;
+                            const float d2 = fa1[mt] * fb0, d3 = fa1[mt] * fb1;
+                            float d[4];
+                            kernels::mxmma::mma_bf16_k16(d, a16, kernels::e4m3x2_bf16x2(b),
+                                                         kernels::e4m3x2_bf16x2(b >> 16), zero);
+                            acc[mt][r][0] = fmaf(d[0], d0, acc[mt][r][0]);
+                            acc[mt][r][1] = fmaf(d[1], d1, acc[mt][r][1]);
+                            acc[mt][r][2] = fmaf(d[2], d2, acc[mt][r][2]);
+                            acc[mt][r][3] = fmaf(d[3], d3, acc[mt][r][3]);
+                        }
+#endif
                     }
                 }
             };
@@ -816,6 +835,6 @@ void swiglu_clamped_quantize(const float*, const float*, int64_t, int64_t, float
     basalt::log::error("basalt", "prefill mxfp8 requires sm_89 or higher");
     std::exit(1);
 }
-#endif  // BASALT_CUDA_CC >= 89
+#endif  // BASALT_CUDA_CC >= 86
 
 }  // namespace basalt::prefill::mxfp8
