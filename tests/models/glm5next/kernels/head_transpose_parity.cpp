@@ -3,6 +3,7 @@
 // head's [token][width] block stored back into a token-major row. Both have an exact answer, so every float is
 // compared bit for bit, and a token read alone must give the same bytes as the same token inside a window.
 #include "models/glm5next/kernels/head_transpose.hpp"
+#include "test_device.hpp"
 
 #include <cuda_runtime.h>
 
@@ -43,27 +44,7 @@ float* d_alloc(size_t bytes) {
 }  // namespace
 
 int main() {
-    // the engine kernels are built for the engine's own architecture: take the first card that runs them, and skip
-    // where there is none rather than fail a build that has no such card attached
-    int n_gpus = 0;
-    if (cudaGetDeviceCount(&n_gpus) != cudaSuccess) {
-        std::printf("SKIP: no CUDA device\n");
-        return 77;
-    }
-    bool have_device = false;
-    for (int d = 0; d < n_gpus; ++d) {
-        cudaDeviceProp prop{};
-        if (cudaGetDeviceProperties(&prop, d) != cudaSuccess) continue;
-        if (prop.major == 12) {
-            if (cudaSetDevice(d) != cudaSuccess) continue;
-            have_device = true;
-            break;
-        }
-    }
-    if (!have_device) {
-        std::printf("SKIP: no device the engine kernels are built for\n");
-        return 77;
-    }
+    if (const int status = basalt::tests::glm5next::select_test_device()) return status;
 
     // The model's head widths (kv_lora 512, v_dim 256) and a narrower one, over an odd token count so a stride that
     // only holds at one window width cannot pass, and a single token as the degenerate case.

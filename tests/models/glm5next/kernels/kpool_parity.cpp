@@ -3,6 +3,7 @@
 // key. The model's pool is 4 slots x 128 channels; 3 slots x 96 and 8 x 128 run as asymmetric canaries so a
 // slot/channel stride swap cannot pass.
 #include "models/glm5next/kernels/kpool.hpp"
+#include "test_device.hpp"
 
 #include <cuda_runtime.h>
 
@@ -43,21 +44,7 @@ float* d_alloc(size_t bytes) {
 }  // namespace
 
 int main() {
-    int n_gpus = 0;
-    if (cudaGetDeviceCount(&n_gpus) != cudaSuccess) {
-        std::printf("SKIP: no CUDA device\n");
-        return 77;
-    }
-    bool have = false;
-    for (int d = 0; d < n_gpus; ++d) {
-        cudaDeviceProp prop{};
-        if (cudaGetDeviceProperties(&prop, d) != cudaSuccess) continue;
-        if (prop.major == 12 && cudaSetDevice(d) == cudaSuccess) { have = true; break; }
-    }
-    if (!have) {
-        std::printf("SKIP: no sm_120 device\n");
-        return 77;
-    }
+    if (const int status = basalt::tests::glm5next::select_test_device()) return status;
 
     constexpr int kPools = 5;
     struct Geom { int kpool, hd; };

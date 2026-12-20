@@ -3,6 +3,7 @@
 // count. The oracle is order-independent of the kernel's internals (it just sorts), so this checks the semantics, not
 // the radix/bitonic machinery. Rows mix finite and -INFINITY scores and repeat exact values to force ties.
 #include "models/glm5next/kernels/idx_select.hpp"
+#include "test_device.hpp"
 
 #include <cuda_runtime.h>
 
@@ -117,21 +118,7 @@ void run_case(int n_pool, int K, int n_tokens, int value_span, Lcg& rng) {
 }  // namespace
 
 int main() {
-    int n_gpus = 0;
-    if (cudaGetDeviceCount(&n_gpus) != cudaSuccess) {
-        std::printf("SKIP: no CUDA device\n");
-        return 77;
-    }
-    bool have = false;
-    for (int d = 0; d < n_gpus; ++d) {
-        cudaDeviceProp prop{};
-        if (cudaGetDeviceProperties(&prop, d) != cudaSuccess) continue;
-        if (prop.major == 12 && cudaSetDevice(d) == cudaSuccess) { have = true; break; }
-    }
-    if (!have) {
-        std::printf("SKIP: no sm_120 device\n");
-        return 77;
-    }
+    if (const int status = basalt::tests::glm5next::select_test_device()) return status;
 
     Lcg rng;
     run_case(37, 8, 3, 40, rng);     // small, radix path, many forced ties

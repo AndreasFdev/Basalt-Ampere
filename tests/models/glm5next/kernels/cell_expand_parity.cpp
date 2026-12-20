@@ -3,6 +3,7 @@
 // visible count), cache-padded members and missing tail cells all become -1. Model kpool=4 plus a kpool=3 canary, tail
 // both on and off.
 #include "models/glm5next/kernels/cell_expand.hpp"
+#include "test_device.hpp"
 
 #include <cuda_runtime.h>
 
@@ -163,15 +164,7 @@ void run_overlap_case(const char* name, const std::vector<int32_t>& top, const s
 }
 
 int main() {
-    int n_gpus = 0;
-    if (cudaGetDeviceCount(&n_gpus) != cudaSuccess) { std::printf("SKIP: no CUDA device\n"); return 77; }
-    bool have = false;
-    for (int d = 0; d < n_gpus; ++d) {
-        cudaDeviceProp prop{};
-        if (cudaGetDeviceProperties(&prop, d) != cudaSuccess) continue;
-        if (prop.major == 12 && cudaSetDevice(d) == cudaSuccess) { have = true; break; }
-    }
-    if (!have) { std::printf("SKIP: no sm_120 device\n"); return 77; }
+    if (const int status = basalt::tests::glm5next::select_test_device()) return status;
 
     Lcg rng;
     run_case("k4-tail", 3, 40, 4, 12, true, rng);

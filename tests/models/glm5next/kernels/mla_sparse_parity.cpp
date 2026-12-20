@@ -4,6 +4,7 @@
 // the selection semantics and the attention math, not the chunked fp32 accumulation order; the chunk stage and full
 // softmax agree to a few 1e-6. The same tolerance style the DeepSeek-V4.1 sparse-MQA parity uses.
 #include "models/glm5next/kernels/mla_sparse.hpp"
+#include "test_device.hpp"
 
 #include <cuda_runtime.h>
 
@@ -139,15 +140,7 @@ void run_case(const char* name, int n_tokens, int n_head, int n_sel, int n_cells
 }  // namespace
 
 int main() {
-    int n_gpus = 0;
-    if (cudaGetDeviceCount(&n_gpus) != cudaSuccess) { std::printf("SKIP: no CUDA device\n"); return 77; }
-    bool have = false;
-    for (int d = 0; d < n_gpus; ++d) {
-        cudaDeviceProp prop{};
-        if (cudaGetDeviceProperties(&prop, d) != cudaSuccess) continue;
-        if (prop.major == 12 && cudaSetDevice(d) == cudaSuccess) { have = true; break; }
-    }
-    if (!have) { std::printf("SKIP: no sm_120 device\n"); return 77; }
+    if (const int status = basalt::tests::glm5next::select_test_device()) return status;
 
     Lcg rng;
     run_case("model64x64", 2, 64, 64, 300, rng);      // exact chunk, model heads

@@ -4,6 +4,7 @@
 // shared products q*g / k*g, the ascending dot(q,k), the fmaf update), so agreement is exact up to fmaf contraction.
 // Two steps in sequence, so a carry of the state into a second step is checked too. Random inputs from a fixed seed.
 #include "models/glm5next/kernels/kda.hpp"
+#include "test_device.hpp"
 
 #include <cuda_runtime.h>
 
@@ -65,27 +66,7 @@ float* d_alloc(size_t bytes) {
 }  // namespace
 
 int main() {
-    // the engine kernels build for sm_120 only; pick the first card that runs them (a peer Ada card would refuse
-    // the launch with cudaErrorNoKernelImageForDevice)
-    int n_gpus = 0;
-    if (cudaGetDeviceCount(&n_gpus) != cudaSuccess) {
-        std::printf("SKIP: no CUDA device\n");
-        return 77;
-    }
-    bool have_device = false;
-    for (int d = 0; d < n_gpus; ++d) {
-        cudaDeviceProp prop{};
-        if (cudaGetDeviceProperties(&prop, d) != cudaSuccess) continue;
-        if (prop.major == 12) {
-            if (cudaSetDevice(d) != cudaSuccess) continue;
-            have_device = true;
-            break;
-        }
-    }
-    if (!have_device) {
-        std::printf("SKIP: no sm_120 device\n");
-        return 77;
-    }
+    if (const int status = basalt::tests::glm5next::select_test_device()) return status;
     // the model's geometry is 64 heads of 128x128 (the head and value dims are equal: ssm_conv1d_v is 8192 = 64*128).
     // Run it at 8 heads, and once with dv != dk so a state-layout mix-up cannot hide behind a square state.
     constexpr int kHeads = 8, kSteps = 2;

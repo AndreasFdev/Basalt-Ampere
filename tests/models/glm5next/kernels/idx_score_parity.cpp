@@ -5,6 +5,7 @@
 // (p < (pos+1)/pool, -INFINITY beyond it) and that a token's scores do not depend on its window. Model geometry
 // 32 heads x 128, pool 4; 5 heads x 64 pool 3 as an asymmetric canary.
 #include "models/glm5next/kernels/idx_score.hpp"
+#include "test_device.hpp"
 
 #include <cuda_runtime.h>
 
@@ -47,21 +48,7 @@ float* d_alloc(size_t bytes) {
 }  // namespace
 
 int main() {
-    int n_gpus = 0;
-    if (cudaGetDeviceCount(&n_gpus) != cudaSuccess) {
-        std::printf("SKIP: no CUDA device\n");
-        return 77;
-    }
-    bool have = false;
-    for (int d = 0; d < n_gpus; ++d) {
-        cudaDeviceProp prop{};
-        if (cudaGetDeviceProperties(&prop, d) != cudaSuccess) continue;
-        if (prop.major == 12 && cudaSetDevice(d) == cudaSuccess) { have = true; break; }
-    }
-    if (!have) {
-        std::printf("SKIP: no sm_120 device\n");
-        return 77;
-    }
+    if (const int status = basalt::tests::glm5next::select_test_device()) return status;
 
     struct Geom { int n_head, head_dim, pool; };
     const Geom geoms[] = {{32, 128, 4}, {5, 64, 3}};
