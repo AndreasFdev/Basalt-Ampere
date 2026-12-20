@@ -119,6 +119,13 @@ void test_conv2_and_qk_prep() {
     auto x_h = randn((size_t) R * E);
     auto nw_h = randn(E, 0.4f);
 
+    // At the first position, contracting the product with the residual changes its last bit.
+    constexpr int probe = 8;
+    z_h[probe] = 0x1.bc1528p-1f;
+    dyn_h[2 * kDf2ConvGroups + probe / kDf2ConvGroup] = 0.f;
+    base_h[2 * E + probe] = 0x1.99d8d8p-3f;
+    x_h[probe] = -0x1.3255bep-1f;
+
     std::vector<double> ref_pre((size_t) R * E), ref_add((size_t) R * E);
     std::vector<uint16_t> ref_bf16((size_t) R * E);
     for (int r = 0; r < R; ++r) {
@@ -172,6 +179,9 @@ void test_conv2_and_qk_prep() {
     const auto packed_sep = download(act_sep_d, (size_t) R * E), packed_fus = download(act_fus_d, (size_t) R * E);
     const bool fus_ok = residual_sep == residual_fus && norm_sep == norm_fus && packed_sep == packed_fus;
     std::printf("  %-44s %s\n", "conv2_add_norm_pack bitwise vs unfused", fus_ok ? "PASS" : "FAIL");
+    const bool probe_ok = residual_sep[probe] == -0x1.b2eep-2f && residual_fus[probe] == -0x1.b2eep-2f;
+    std::printf("  %-44s %s\n", "conv2 first-position rounding", probe_ok ? "PASS" : "FAIL");
+    if (!probe_ok) ++failures;
     if (!fus_ok) {
         const auto report_float = [](const char* name, const std::vector<float>& separate, const std::vector<float>& fused) {
             size_t count = 0, first = 0;

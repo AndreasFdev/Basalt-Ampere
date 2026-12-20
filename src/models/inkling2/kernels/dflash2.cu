@@ -248,9 +248,10 @@ __global__ void __launch_bounds__(kThreads) conv2_add_kernel(const float* __rest
     for (int i = 0; i < kPer; ++i) {
         const int c = threadIdx.x + i * kThreads;
         const int g = c / kDf2ConvGroup;
-        float acc = (b2[c] + dr[g]) * zr[c];
-        if (t > 0) acc += (b2[kWidth + c] + dr[kDf2ConvGroups + g]) * zp[c];
-        xr[c] += acc;
+        // Keep the first product and residual add separate in both convolution paths.
+        float acc = __fmul_rn(b2[c] + dr[g], zr[c]);
+        if (t > 0) acc = __fmaf_rn(b2[kWidth + c] + dr[kDf2ConvGroups + g], zp[c], acc);
+        xr[c] = __fadd_rn(xr[c], acc);
     }
 }
 
@@ -287,9 +288,9 @@ __global__ void __launch_bounds__(512) conv2_add_norm_pack_kernel(const float* _
         const int c = tid + j * 512;
         if (c < kWidth) {
             const int g = c / kDf2ConvGroup;
-            float acc = (b0v[j] + dr[g]) * zr[c];
-            if (t > 0) acc += (b1v[j] + dr[kDf2ConvGroups + g]) * zp[c];
-            xv[j] = xr[c] + acc;
+            float acc = __fmul_rn(b0v[j] + dr[g], zr[c]);
+            if (t > 0) acc = __fmaf_rn(b1v[j] + dr[kDf2ConvGroups + g], zp[c], acc);
+            xv[j] = __fadd_rn(xr[c], acc);
             xr[c] = xv[j];
             ss = fmaf(xv[j], xv[j], ss);
         } else {
